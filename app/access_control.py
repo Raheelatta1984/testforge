@@ -79,6 +79,17 @@ def token():
     return os.environ.get("TF_ACCESS_TOKEN", "")
 
 
+def demo_mode():
+    """A public demo may publish its shared access token to every reviewer.
+
+    Off unless TF_DEMO_MODE is explicitly set: a private instance must never
+    answer a public endpoint with the value that authenticates it. The demo
+    token is a shared, deliberately public credential (see render.demo.yaml),
+    not a secret, and login attempts against it are still rate limited.
+    """
+    return os.environ.get("TF_DEMO_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def api_docs_enabled():
     """Interactive API docs are development tooling, off unless asked for.
 
@@ -249,8 +260,15 @@ class AccessGate:
 
 @router.get("/api/auth/status")
 def status(request: Request):
-    return {"configured": bool(token()), "authenticated": allowed(request.scope),
-            "mode": "single-operator" if token() else "unprotected"}
+    payload = {"configured": bool(token()), "authenticated": allowed(request.scope),
+               "mode": "single-operator" if token() else "unprotected"}
+    if demo_mode() and token():
+        # Deliberately public: this is the shared demo account every reviewer
+        # signs in with. Only present when TF_DEMO_MODE is on, and only when a
+        # token exists to publish.
+        payload["demo"] = True
+        payload["demo_token"] = token()
+    return payload
 
 
 @router.post("/api/auth/login")

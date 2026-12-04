@@ -1,0 +1,101 @@
+# Public demo on Render
+
+How to deploy the **separate, public demo instance** of TestForge — the one with
+a shared demo account that anyone (recruiters, reviewers, LinkedIn visitors)
+can sign in to. It is defined by [`render.demo.yaml`](../render.demo.yaml) and is
+independent of the production blueprint in [`render.yaml`](../render.yaml): the
+two blueprints manage different services and never touch each other.
+
+| | Production | Public demo |
+| --- | --- | --- |
+| Blueprint file | `render.yaml` | `render.demo.yaml` |
+| Service name | `UI-Test-Forge` | `testforge-demo` |
+| Access | your private `TF_ACCESS_TOKEN` | shared public demo token |
+| AI (`ANTHROPIC_API_KEY`) | optional | never set → built-in `DEMO_MODE` |
+| Publishing to GitHub | enabled via `TF_GITHUB_TOKEN` | **disabled** (no repo/token) |
+| Database | Neon Postgres | SQLite in the container (resets on redeploy) |
+
+## 1. Prerequisites
+
+- A Render account (the repo already has a Render blueprint, so this is done).
+- The repository public: <https://github.com/Raheelatta1984/testforge> (it is).
+- This branch's changes pushed (the blueprint file must exist on the branch
+  you link).
+
+## 2. Create the demo blueprint
+
+1. Render Dashboard → **New → Blueprint**.
+2. Connect the GitHub repo `Raheelatta1984/testforge`.
+3. **Blueprint name:** `testforge-demo` (or any name you like).
+4. **Branch:** `main` (once merged), or your working branch
+   `arena/19c434eb-testforge` to deploy before merging.
+5. **Blueprint Path:** `render.demo.yaml` — this is the field that makes the
+   demo separate from the production `render.yaml`. (Render supports custom
+   blueprint paths; leave it as `render.yaml` and you would deploy production.)
+6. Click **Deploy Blueprint**. Render builds the Docker image (a few minutes:
+   pip install + Chromium) and starts one free instance in Singapore.
+7. Copy the service URL from the dashboard — it looks like
+   `https://testforge-demo-xxxx.onrender.com`.
+
+If you linked a working branch instead of `main`, also set `branch:` inside
+`render.demo.yaml` to that same branch before deploying (Render warns when the
+file and the linked branch disagree).
+
+## 3. The demo account
+
+The demo token is defined in `render.demo.yaml`:
+
+```
+TestForge-Demo-2026-Public-Review-01
+```
+
+- It is **public by design** — put it in the LinkedIn post, the README, the
+  comments. It is 36 characters (the gate requires 32+).
+- With `TF_DEMO_MODE=1`, the sign-in screen prints the token and offers a
+  **USE DEMO TOKEN** button, so a visitor who lands on the URL without the post
+  can still get in.
+- Login attempts are rate limited (5 per 15 minutes per address) and the
+  session is an HttpOnly, SameSite=Strict cookie with CSRF origin checks — the
+  demo shows the same security story as production.
+
+**Rotating the token:** edit the `TF_ACCESS_TOKEN` value in
+`render.demo.yaml`, push (auto-deploy) or redeploy in the dashboard, then
+update `readme.md` and any LinkedIn post that quotes it.
+
+## 4. Verification checklist
+
+After the first deploy:
+
+- [ ] `GET /api/health` returns 200 with `"revision"` (Render sets
+      `RENDER_GIT_COMMIT`).
+- [ ] `GET /api/auth/status` shows `"mode": "single-operator"`,
+      `"demo": true` and the demo token.
+- [ ] Opening the URL shows **TestForge access** with the PUBLIC DEMO box;
+      **USE DEMO TOKEN → SIGN IN** lands on the 19-tab dashboard.
+- [ ] The **Demo** tab loads the guided walkthrough and the five synthetic
+      fixtures.
+- [ ] GitHub tab reports publishing **disabled** (no `TF_GITHUB_REPO`) —
+      expected and desired for the public instance.
+- [ ] From an unauthenticated browser, `GET /api/projects` returns 401.
+
+## 5. Free-tier behaviour to expect
+
+- **Cold start:** after ~15 minutes idle the instance sleeps; the first visit
+  takes 30–60 s while it wakes. Subsequent visits are fast.
+- **One browser:** `TF_MAX_BROWSERS=1` and the batch/RSS caps are set because
+  the 512 MB plan is the ceiling. Do not raise them on this service.
+- **Ephemeral data:** no persistent disk → SQLite demo data resets on each
+  redeploy. That is intentional for a review instance; recordings a visitor
+  saves live only until the next deploy.
+- **No paid AI:** without `ANTHROPIC_API_KEY` the app is in `DEMO_MODE`;
+  everything on the dashboard works, AI conversion loops stay offline.
+- **Cost:** the demo fits in Render's free plan. Free instances are billed as
+  $0 while they stay within plan limits — check your dashboard to confirm.
+
+## 6. What the demo deliberately does not do
+
+- It never pushes to GitHub (publishing disabled) and never runs paid AI calls.
+- It does not share the production database, tokens or blueprint — changing
+  `render.demo.yaml` cannot affect `UI-Test-Forge`.
+- It is a single shared account, not multi-user RBAC: reviewers see the same
+  demo library. Treat anything typed into it as public.
