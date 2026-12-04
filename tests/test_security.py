@@ -231,3 +231,24 @@ class StorageGuardTests(unittest.TestCase):
                 if STORAGE_CREDENTIAL.search(line) and not any(key in line for key in allowed):
                     offenders.append(f"{path.name}:{number}")
         self.assertEqual(offenders, [], "credentials must live in memory or an HttpOnly cookie")
+
+
+class DemoModeTests(unittest.TestCase):
+    def test_UT_HDR_14_demo_token_is_published_only_when_demo_mode_is_on(self):
+        # TF_DEMO_MODE is the public-demo switch: only then may /api/auth/status
+        # answer with the shared demo account, and only when there is a token.
+        with patch.dict(os.environ, {'TF_ACCESS_TOKEN': 'a' * 40, 'TF_DEMO_MODE': '1'}):
+            with TestClient(app) as client:
+                payload = client.get('/api/auth/status').json()
+                self.assertTrue(payload['demo'])
+                self.assertEqual(payload['demo_token'], 'a' * 40)
+                self.assertEqual(payload['mode'], 'single-operator')
+        with patch.dict(os.environ, {'TF_ACCESS_TOKEN': 'a' * 40, 'TF_DEMO_MODE': ''}):
+            with TestClient(app) as client:
+                payload = client.get('/api/auth/status').json()
+                self.assertNotIn('demo', payload)
+                self.assertNotIn('demo_token', payload)
+        with patch.dict(os.environ, {'TF_ACCESS_TOKEN': '', 'TF_DEMO_MODE': '1'}):
+            with TestClient(app) as client:
+                payload = client.get('/api/auth/status').json()
+                self.assertNotIn('demo_token', payload)

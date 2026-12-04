@@ -1,0 +1,120 @@
+# TestForge PUBLIC DEMO — Render blueprint.
+#
+# A second, self-contained Render service, separate from the production
+# blueprint in render.yaml, that anyone can open from a LinkedIn post.
+#
+# Deploy: Render Dashboard > New > Blueprint > connect this repo > set
+# "Blueprint Path" to this file (render.demo.yaml) > Deploy Blueprint.
+# Click-by-click steps, verification and token rotation:
+# docs/demo-deployment-guide.md
+version: "1"
+projects:
+- name: TestForge Public Demo
+  environments:
+  - name: Production
+    services:
+    - type: web
+      # Must be unique across your Render account; production is UI-Test-Forge.
+      name: testforge-demo
+      runtime: docker
+      repo: https://github.com/Raheelatta1984/testforge
+      # The branch this demo deploys from. Use main once this file is merged;
+      # to deploy before merging, set it to your working branch and link that
+      # same branch when creating the Blueprint.
+      branch: main
+      plan: free
+      region: singapore
+      dockerContext: .
+      dockerfilePath: ./Dockerfile
+      autoDeployTrigger: commit
+      # Test-data publication must not rebuild the demo for every SAVE.
+      buildFilter:
+        ignoredPaths:
+        - library/**
+        - logs/**
+      # The in-process guardrails (browser budget, frame and buffer caps) only
+      # hold for a single process; a second replica would each run their own
+      # Chromium against the same 512MB plan.
+      numInstances: 1
+      # Cheap probe: says nothing about the database or the browser runtime.
+      healthCheckPath: /api/health
+      envVars:
+      # --- the demo account ------------------------------------------------
+      # Shared credential every reviewer signs in with. PUBLIC by design: it is
+      # printed on the sign-in screen when TF_DEMO_MODE=1 and repeated in the
+      # LinkedIn post. 32+ characters is a hard requirement of the gate, and
+      # login attempts stay rate limited (5 per 15 minutes per address).
+      # Rotate by changing this value and redeploying; update the post/README.
+      - key: TF_ACCESS_TOKEN
+        value: "TestForge-Demo-2026-Public-Review-01"
+      # Publishes the shared token on GET /api/auth/status so the login screen
+      # can offer a "USE DEMO TOKEN" button. Leave OFF (or delete) on any
+      # private instance - a production deployment must never do this.
+      - key: TF_DEMO_MODE
+        value: "1"
+      # --- deliberately NOT set on the demo --------------------------------
+      # ANTHROPIC_API_KEY: the app runs its built-in DEMO_MODE - no paid AI
+      #   calls, import onboarding stays offline and deterministic.
+      # TF_GITHUB_REPO / TF_GITHUB_TOKEN: publishing stays "disabled", so a
+      #   visitor's SAVE can never commit to or push the repository.
+      # DATABASE_URL: SQLite inside the container. The free plan has no
+      #   persistent disk, so demo data resets on redeploy - acceptable for a
+      #   review instance. Point this at a Neon/Render Postgres URL to keep it.
+      # TF_ENABLE_API_DOCS: interactive /docs stays off (404) for the public.
+      # --- resource guardrails: 512MB free instance, one browser ------------
+      # Single-process is NOT set: the Chrome for Testing build bundled by
+      # playwright >=1.64 crashes at launch with --single-process --no-zygote.
+      - key: TF_BROWSER_MODE
+        value: bundled
+      - key: TF_MAX_BROWSERS
+        value: "1"
+      - key: TF_VIEWPORT_WIDTH
+        value: "1024"
+      - key: TF_VIEWPORT_HEIGHT
+        value: "640"
+      # Slower, smaller preview frames. Nothing is rendered while nobody is
+      # watching a run.
+      - key: TF_PREVIEW_INTERVAL
+        value: "0.25"
+      - key: TF_VIEWER_RECHECK
+        value: "0.25"
+      - key: TF_JPEG_QUALITY
+        value: "30"
+      # Bounded in-memory state, so a long-lived worker cannot grow into an OOM.
+      - key: TF_MAX_LIVE_FRAME_RUNS
+        value: "3"
+      - key: TF_MAX_RUN_BUFFER_RUNS
+        value: "6"
+      - key: TF_MAX_RUN_BUFFER_EVENTS
+        value: "60"
+      - key: TF_RUN_LIST_LIMIT
+        value: "25"
+      # Artifact export is streamed from disk and refuses to exceed this.
+      - key: TF_MAX_ZIP_BYTES
+        value: "67108864"
+      # --- queue hygiene: a redeploy must not leave runs pending forever ----
+      - key: TF_QUEUE_ORPHAN_GRACE
+        value: "120"
+      - key: TF_QUEUE_STALE_MINUTES
+        value: "30"
+      - key: TF_QUEUE_SWEEP_SECONDS
+        value: "300"
+      - key: TF_RUN_RETENTION_DAYS
+        value: "14"
+      # --- batch execution: many recordings, one browser --------------------
+      - key: TF_BATCH_SCREENSHOTS
+        value: all
+      - key: TF_BATCH_MAX_RECORDINGS
+        value: "40"
+      - key: TF_MAX_BATCHES
+        value: "1"
+      # Relaunch the browser between recordings rather than be killed by the plan.
+      - key: TF_BATCH_MAX_RSS_MB
+        value: "420"
+      # --- reports stay local on the demo -----------------------------------
+      - key: TF_REPORTS_GITHUB
+        value: "0"
+      # Optional. Unset: the app generates its own keyring on first use and
+      # keeps it in the database, so encryption works with no setup.
+      - key: TF_VARIABLE_ENCRYPTION_KEYS
+        sync: false

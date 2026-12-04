@@ -1,4 +1,23 @@
 # TestForge Testing Tool
+
+## Public demo
+
+A separate public instance runs on Render for anyone to review (LinkedIn,
+recruiters, QA peers):
+
+- **Blueprint:** [`render.demo.yaml`](render.demo.yaml) — service `testforge-demo`,
+  independent of the production blueprint in `render.yaml`.
+- **Demo account (shared, public by design):**
+  `TestForge-Demo-2026-Public-Review-01` — the sign-in screen prints it and
+  offers **USE DEMO TOKEN** (`TF_DEMO_MODE=1`).
+- **Deploy / rotate / verify:** [`docs/demo-deployment-guide.md`](docs/demo-deployment-guide.md).
+- **LinkedIn launch kit (post, profile project, recruiter DM):**
+  [`docs/linkedin-marketing.md`](docs/linkedin-marketing.md).
+
+The demo runs without `ANTHROPIC_API_KEY` (built-in `DEMO_MODE`, no paid AI
+calls) and without `TF_GITHUB_REPO`/`TF_GITHUB_TOKEN` (publishing disabled, so
+a visitor's SAVE can never push to this repository).
+
 - **Database:** Permanently stored in Neon PostgreSQL / SQLite (Configured in config.py).
 - **Architecture:** 19-tab persistent dashboard (optimized for Android 12) with visible, horizontally scrollable tab names and accessible labels.
 - **Demo tab:** guided walkthrough over the built-in sample app and five synthetic fixtures, plus optional public shopping/grocery/fashion learning URLs.
