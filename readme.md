@@ -14,6 +14,11 @@ recruiters, QA peers):
   access, then a 10-minute cool-down (`TF_DEMO_SESSION_MINUTES` /
   `TF_DEMO_COOLDOWN_MINUTES`; browsers cannot see MAC addresses, so the limit
   is counted per address).
+- **Quick flow only, with its own empty data:** the demo runs a separate
+  SQLite database and an empty `TF_LIBRARY_DIR` (no shipped projects or
+  recordings — only what a visitor records), and shows just three tabs:
+  **Quick Record**, **Quick Run** and **Quick Input** (save a value as a
+  global variable/parameter or as a recording-level input).
 - **Deploy / rotate / verify:** [`docs/demo-deployment-guide.md`](docs/demo-deployment-guide.md).
 - **LinkedIn launch kit (post, profile project, recruiter DM):**
   [`docs/linkedin-marketing.md`](docs/linkedin-marketing.md).

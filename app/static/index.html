@@ -325,7 +325,7 @@ function TabSupportFooter({ tab, setTab }) {
 }
 
 function App({ access }) {
-  const [tab, setTab] = useState("projects");
+  const [tabState, setTab] = useState("projects");
   const [activeProject, setActiveProject] = useState(() => JSON.parse(localStorage.getItem("tf_project") || 'null'));
   const [activeRunId, setActiveRunId] = useState(null);
   // Live browser window for execution. Off means the replay runs without the
@@ -336,25 +336,61 @@ function App({ access }) {
   useEffect(() => {
     API.get("/api/settings").then(data => tfSetSettings(data.settings, data.options)).catch(() => {});
   }, []);
+  // The public demo boots from an EMPTY library (TF_LIBRARY_DIR points at an
+  // empty directory), so make sure the quick flow always has a project to
+  // record into and save variables against - without a Projects tab.
+  useEffect(() => {
+    if (!access || !access.demo) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const rows = await API.get("/api/projects?fast=true");
+        if (cancelled) return;
+        const list = Array.isArray(rows) ? rows : [];
+        let stored = null;
+        try { stored = JSON.parse(localStorage.getItem("tf_project") || "null"); } catch (_) {}
+        // A stored project that no longer exists (the demo resets on redeploy)
+        // falls through to the first real one, or to a fresh Demo Playground.
+        const chosen = (stored && list.find(p => p && p.id === stored.id)) || list[0];
+        if (chosen) {
+          setActiveProject(chosen);
+          localStorage.setItem("tf_project", JSON.stringify(chosen));
+          return;
+        }
+        const created = await API.post("/api/projects", { name: "Demo Playground", base_url: "" });
+        if (!cancelled) {
+          setActiveProject(created);
+          localStorage.setItem("tf_project", JSON.stringify(created));
+        }
+      } catch (_) { /* the quick screens show their own empty state */ }
+    })();
+    return () => { cancelled = true; };
+  }, [access && access.demo]);
   const toggleLiveWindow = (next) => {
     setLiveWindow(next);
     localStorage.setItem("tf_live_window", next ? "1" : "0");
   };
-  const tabs = [
-    ["demo", "🧪", "Demo"], ["projects", "📁", "Projects"],
-    ["variables", "🔤", "Variables"], ["record", "⏺", "AI Recording"],
-    ["desktop-record", "🖥️", "Windows Desktop"],
-    ["devices", "║", "devices"],
-    ["plan", "🧭", "Test Plan"], ["library", "📚", "Test Library"],
-    ["runs", "▶", "Runs"], ["comparison", "⚖️", "Compare"],
-    ["artifacts", "🎥", "Artifacts"], ["logs", "📜", "Logs"],
-    ["github", "🐙", "GitHub"], ["azure", "☁️", "Azure"],
-    ["devdeploy", "🛠️", "Dev & Deploy"],
-    ["settings", "⚙️", "Settings"], ["future", "🗺️", "Future release planning"],
-    ["qa-agents", "🧰", "QA Agents"],
-    ["market", "⚔️", "Market position"],
-    ["intel", "🧠", "QA Intel"]
-  ];
+  // The public demo shows only the quick flow: record, run, quick input.
+  const tabs = access && access.demo
+    ? [["record", "⏺", "Quick Record"], ["runs", "▶", "Quick Run"], ["variables", "🔤", "Quick Input"]]
+    : [
+      ["demo", "🧪", "Demo"], ["projects", "📁", "Projects"],
+      ["variables", "🔤", "Variables"], ["record", "⏺", "AI Recording"],
+      ["desktop-record", "🖥️", "Windows Desktop"],
+      ["devices", "║", "devices"],
+      ["plan", "🧭", "Test Plan"], ["library", "📚", "Test Library"],
+      ["runs", "▶", "Runs"], ["comparison", "⚖️", "Compare"],
+      ["artifacts", "🎥", "Artifacts"], ["logs", "📜", "Logs"],
+      ["github", "🐙", "GitHub"], ["azure", "☁️", "Azure"],
+      ["devdeploy", "🛠️", "Dev & Deploy"],
+      ["settings", "⚙️", "Settings"], ["future", "🗺️", "Future release planning"],
+      ["qa-agents", "🧰", "QA Agents"],
+      ["market", "⚔️", "Market position"],
+      ["intel", "🧠", "QA Intel"]
+    ];
+  // A hand-off to a hidden tab (footer link, stale state) snaps back to the
+  // first tab of whatever set is on screen instead of rendering it anyway.
+  const tab = tabs.some(([key]) => key === tabState) ? tabState : tabs[0][0];
 
   return e('div', { className: "h-full flex flex-col" },
     e('header', { className: "p-4 border-b border-slate-800 flex justify-between bg-slate-950/80 backdrop-blur" },
@@ -372,7 +408,9 @@ function App({ access }) {
       tab === "demo" && e(DemoTab, { project: activeProject, setActiveProject, setTab, liveWindow,
         onRun: (id) => { setActiveRunId(id); setTab("runs"); } }),
       tab === "projects" && e(Projects, { setActiveProject, activeProject }),
-      tab === "variables" && e(Variables, { project: activeProject }),
+      tab === "variables" && (access && access.demo
+        ? e(QuickInput, { project: activeProject })
+        : e(Variables, { project: activeProject })),
       tab === "record" && e(Recorder, { project: activeProject, liveWindow,
         onRun: (id) => { setActiveRunId(id); setTab("runs"); } }),
       tab === "desktop-record" && e(DesktopRecorder, { project: activeProject }),
@@ -2377,6 +2415,98 @@ function Projects({ setActiveProject, activeProject }) {
         varsMap[p.id] && varsMap[p.id].length === 0 && e('div', { className: "text-[9px] text-slate-600 mt-1" }, "No variables yet - add in Variables tab")
     ))))
   );
+}
+
+// Public-demo quick input: one form that saves a value either to the project
+// (a global variable or parameter, reusable as {{name}} in any step) or to the
+// selected recording (an input default that rides along with every run of it).
+function QuickInput({ project }) {
+  const [name, setName] = useState("");
+  const [value, setValue] = useState("");
+  const [scope, setScope] = useState("global");
+  const [recId, setRecId] = useState("");
+  const [recs, setRecs] = useState([]);
+  const [rows, setRows] = useState([]);
+  const [defaults, setDefaults] = useState({});
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const loadRecs = () => API.get("/api/library/recordings").then(list => {
+    const items = Array.isArray(list) ? list : [];
+    setRecs(items);
+    setRecId(prev => prev || (items[0] && items[0].id) || "");
+  }).catch(() => {});
+  const loadVars = () => {
+    if (project) API.get(`/api/variables?project_id=${project.id}`).then(setRows).catch(() => {});
+  };
+  const loadDefaults = (id) => {
+    if (id) API.get(`/api/recordings/${id}/inputs`).then(cfg => setDefaults(cfg.defaults || {})).catch(() => setDefaults({}));
+    else setDefaults({});
+  };
+  useEffect(() => { loadRecs(); }, []);
+  useEffect(() => { loadVars(); }, [project]);
+  useEffect(() => { loadDefaults(recId); }, [recId]);
+  const save = async () => {
+    const key = name.trim();
+    if (!key || busy) return;
+    setBusy(true); setNotice("");
+    try {
+      if (scope === "recording") {
+        if (!recId) throw new Error("No recordings yet — record one first in Quick Record.");
+        // PUT replaces the whole map, so merge with the defaults already saved.
+        await API.put(`/api/recordings/${recId}/inputs`, { variables: { ...defaults, [key]: value } });
+        setNotice(`Saved {{${key}}} to the recording — every run of it starts from this value.`);
+        loadDefaults(recId);
+      } else {
+        if (!project) throw new Error("The demo project is still being prepared — try again in a moment.");
+        await API.post("/api/variables", { project_id: project.id, name: key, value,
+          category: scope === "parameter" ? "Parameter" : "General" });
+        setNotice(`Saved {{${key}}} as a global ${scope === "parameter" ? "parameter" : "variable"} for ${project.name}.`);
+        loadVars();
+      }
+      setName(""); setValue("");
+    } catch (err) {
+      setNotice(err.message || "Could not save that value.");
+    } finally { setBusy(false); }
+  };
+  const fieldClass = "w-full bg-slate-800 p-3 rounded text-sm";
+  const recording = recs.find(r => r.id === recId);
+  return e("div", { className: "space-y-4 max-w-2xl" },
+    e("div", { className: "bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-1" },
+      e("h2", { className: "font-bold text-indigo-300" }, "⚡ Quick input"),
+      e("p", { className: "text-xs text-slate-400" },
+        "Type a value once and reuse it as {{name}} in any step. Save it globally (the whole project) or to one recording (its own input defaults).")),
+    e("div", { className: "bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3" },
+      e("label", { className: "text-xs text-slate-300 block" }, "Save to",
+        e("select", { className: fieldClass + " mt-1", value: scope, "aria-label": "Save value to",
+          onChange: ev => setScope(ev.target.value) },
+          e("option", { value: "global" }, "Global variable — the whole project"),
+          e("option", { value: "parameter" }, "Global parameter — the whole project"),
+          e("option", { value: "recording" }, "Recording input — this recording only"))),
+      scope === "recording" && e("label", { className: "text-xs text-slate-300 block" }, "Recording",
+        e("select", { className: fieldClass + " mt-1", value: recId, "aria-label": "Recording",
+          onChange: ev => setRecId(ev.target.value) },
+          recs.length === 0 && e("option", { value: "" }, "No recordings yet — use Quick Record first"),
+          recs.map(r => e("option", { key: r.id, value: r.id }, r.name || r.id)))),
+      e("input", { className: fieldClass, "aria-label": "Variable name", placeholder: "Name, e.g. username",
+        value: name, onChange: ev => setName(ev.target.value) }),
+      e("input", { className: fieldClass, "aria-label": "Variable value", placeholder: "Value to save",
+        autoComplete: "off", value, onChange: ev => setValue(ev.target.value) }),
+      e("button", { className: "key-btn bg-indigo-600", disabled: busy || !name.trim() || (scope === "recording" && !recId),
+        onClick: save }, busy ? "SAVING…" : "SAVE INPUT"),
+      notice && e("p", { role: "status", className: "text-xs text-amber-300" }, notice)),
+    e("div", { className: "bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2" },
+      e("h3", { className: "text-xs font-bold text-indigo-300" }, scope === "recording" && recording
+        ? `Inputs saved on “${recording.name || recording.id}”`
+        : "Global variables & parameters"),
+      scope === "recording"
+        ? (Object.keys(defaults).length === 0
+            ? e("p", { className: "text-[11px] text-slate-500" }, "Nothing saved to this recording yet.")
+            : Object.entries(defaults).map(([k, v]) => e("div", { key: k, className: "text-[11px] font-mono bg-slate-950 rounded px-2 py-1" },
+                `{{${k}}} = ${String(v)}`)))
+        : (rows.length === 0
+            ? e("p", { className: "text-[11px] text-slate-500" }, "Nothing saved yet — your first quick input lands here.")
+            : rows.map(row => e("div", { key: row.id, className: "text-[11px] font-mono bg-slate-950 rounded px-2 py-1" },
+                `{{${row.name}}} = ${row.is_secret ? "•••••• (encrypted)" : String(row.value)}${row.category === "Parameter" ? " · parameter" : ""}`)))));
 }
 
 function Variables(props) { return e(SecureVariables, props); }

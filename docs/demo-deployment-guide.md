@@ -11,9 +11,10 @@ two blueprints manage different services and never touch each other.
 | Blueprint file | `render.yaml` | `render.demo.yaml` |
 | Service name | `UI-Test-Forge` | `testforge-demo` |
 | Access | your private `TF_ACCESS_TOKEN` | shared public demo token |
+| Data | production database + full library | **its own SQLite + an empty library** |
+| Dashboard | all 19 tabs | **quick flow only**: Quick Record · Quick Run · Quick Input |
 | AI (`ANTHROPIC_API_KEY`) | optional | never set → built-in `DEMO_MODE` |
 | Publishing to GitHub | enabled via `TF_GITHUB_TOKEN` | **disabled** (no repo/token) |
-| Database | Neon Postgres | SQLite in the container (resets on redeploy) |
 
 ## 1. Prerequisites
 
@@ -81,6 +82,28 @@ identifier a server has). The clock starts when the sign-in page loads:
 Visitors on the same office NAT share one window — that is the trade-off of
 address-based counting and is intentional for a small public demo.
 
+### What the demo shows: the quick flow only
+
+The demo instance runs with its **own empty data** and a **reduced dashboard**:
+
+- **Separate database** — `DATABASE_URL` points at `demo.db` inside the
+  container; the production database is never touched.
+- **Empty library** — `TF_LIBRARY_DIR` points at an empty directory, so none of
+  the repository's projects/recordings appear. A visitor only ever sees what
+  they record themselves, and every redeploy starts fresh.
+- **Three tabs, nothing else** — **Quick Record** (record in a remote browser),
+  **Quick Run** (queue, watch and report on executions) and **Quick Input**.
+  The other sixteen tabs are hidden for the public build.
+- **Bootstrap project** — with an empty library there is no Projects tab, so
+  the dashboard quietly creates a `Demo Playground` project on first load and
+  keeps it active; recording and variables work immediately.
+- **Quick Input** saves a typed value in either scope:
+  - *Global variable / Global parameter* → the project's reusable
+    `{{name}}` inputs (`POST /api/variables`), or
+  - *Recording input* → that recording's own input defaults
+    (`PUT /api/recordings/{id}/inputs`), which ride along with every run of
+    it.
+
 **Rotating the token:** edit the `TF_ACCESS_TOKEN` value in
 `render.demo.yaml`, push (auto-deploy) or redeploy in the dashboard, then
 update `readme.md` and any LinkedIn post that quotes it.
@@ -94,9 +117,17 @@ After the first deploy:
 - [ ] `GET /api/auth/status` shows `"mode": "single-operator"`,
       `"demo": true` and the demo token.
 - [ ] Opening the URL shows **TestForge access** with the PUBLIC DEMO box;
-      **USE DEMO TOKEN → SIGN IN** lands on the 19-tab dashboard.
-- [ ] The **Demo** tab loads the guided walkthrough and the five synthetic
-      fixtures.
+      **USE DEMO TOKEN → SIGN IN** lands on the dashboard.
+- [ ] **The dashboard shows only three tabs — Quick Record, Quick Run,
+      Quick Input** — and starts on Quick Record.
+- [ ] **No existing data:** `GET /api/projects` returns `[]` and
+      `GET /api/library/recordings` returns `[]` on a fresh deploy. The
+      bootstrap creates one `Demo Playground` project in the background so
+      recording works; nothing from the repository's library is visible.
+- [ ] **Quick Input:** saving with *Global variable* appears in the saved
+      list as `{{name}} = value`; switching to *Recording input* (after one
+      recording exists) saves per-recording defaults via
+      `PUT /api/recordings/{id}/inputs`.
 - [ ] GitHub tab reports publishing **disabled** (no `TF_GITHUB_REPO`) —
       expected and desired for the public instance.
 - [ ] From an unauthenticated browser, `GET /api/projects` returns 401.

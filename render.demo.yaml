@@ -64,14 +64,21 @@ projects:
         value: "10"
       - key: TF_DEMO_COOLDOWN_MINUTES
         value: "10"
+      # --- separate, empty data for the demo ---------------------------------
+      # The demo NEVER sees the production database or the library shipped in
+      # the image: DATABASE_URL is its own SQLite file and TF_LIBRARY_DIR points
+      # at an empty directory inside the ephemeral artifacts dir. The dashboard
+      # therefore boots with zero projects/recordings - visitors only see what
+      # they record themselves (reset on every redeploy, which suits a demo).
+      - key: DATABASE_URL
+        value: sqlite:////app/artifacts/demo.db
+      - key: TF_LIBRARY_DIR
+        value: /app/artifacts/demo-library
       # --- deliberately NOT set on the demo --------------------------------
       # ANTHROPIC_API_KEY: the app runs its built-in DEMO_MODE - no paid AI
       #   calls, import onboarding stays offline and deterministic.
       # TF_GITHUB_REPO / TF_GITHUB_TOKEN: publishing stays "disabled", so a
       #   visitor's SAVE can never commit to or push the repository.
-      # DATABASE_URL: SQLite inside the container. The free plan has no
-      #   persistent disk, so demo data resets on redeploy - acceptable for a
-      #   review instance. Point this at a Neon/Render Postgres URL to keep it.
       # TF_ENABLE_API_DOCS: interactive /docs stays off (404) for the public.
       # --- resource guardrails: 512MB free instance, one browser ------------
       # Single-process is NOT set: the Chrome for Testing build bundled by
