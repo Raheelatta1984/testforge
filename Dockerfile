@@ -14,8 +14,13 @@ ENV PYTHONUNBUFFERED=1 \
 
 # git publishes the library. `zip` was installed but never used - the app builds
 # archives with Python's zipfile module.
+# libatomic1: Playwright >= 1.65 ships a Node driver linked against
+# libatomic.so.1, which this slim image does not carry. Without it the very
+# first `playwright install` invocation dies with "error while loading shared
+# libraries: libatomic.so.1" (exit 127) before --with-deps can install
+# anything, so it has to be present BEFORE that step runs.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
+    && apt-get install -y --no-install-recommends git libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
