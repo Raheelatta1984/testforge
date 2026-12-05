@@ -78,8 +78,12 @@ in the database.
 2. **One interactive recorder.** Browser recording and Windows desktop recording
    are mutually exclusive; `app/main.py` returns HTTP 409 if you try to start one
    while the other is live.
-3. **Sequential execution.** Runs execute one at a time through the queue
-   (`app/run_queue.py`). Batches reuse a single browser deliberately.
+3. **Sequential by default, parallel by opt-in.** Runs execute one at a time
+   through the queue (`app/run_queue.py`). Batches reuse a single browser
+   deliberately. A batch may opt into parallel replay (`TF_BATCH_PARALLEL`),
+   running each recording on a bounded worker with its own isolated context,
+   clamped by the browser budget and the resident-memory guard
+   (`app/memory_guard.py`).
 4. **No new dependency without a stated reason.** `requirements.txt` is pinned
    and deliberately short because the deployment target is a small instance.
 5. **No new background worker or scheduler.** Existing loops are bounded and

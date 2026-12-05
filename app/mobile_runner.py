@@ -318,9 +318,9 @@ class MobileHub:
         if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost"}):
             raise ValueError("TF_MOBILE_HUB_URL must be HTTPS (HTTP only for a loopback hub)")
 
-    def dispatch(self, step):
+    def dispatch(self, step, *, capture_screenshot=False):
         selector = step.get("selector") or {}
-        payload = {"step": step}
+        payload = {"step": step, "capture_screenshot": bool(capture_screenshot)}
         if step.get("action") == "scan_barcode":
             symbology, data = validate_barcode(selector, step.get("value"))
             payload["datawedge"] = datawedge_payload(symbology, data)
@@ -341,6 +341,8 @@ class MobileHub:
             if len(data) > MAX_SCREENSHOT_BYTES:
                 raise ValueError("Mobile hub screenshot exceeds 512 KiB")
             result["screenshot_bytes"] = len(data)
+            if capture_screenshot:
+                result["_screenshot_data"] = data
         result.pop("token", None)
         return result
 
@@ -364,12 +366,13 @@ class MobileRunner:
     def _use_hub(self):
         return self.mode == "hub" or (self.mode == "auto" and self.live_configured)
 
-    async def perform(self, step, variables=None):
+    async def perform(self, step, variables=None, *, capture_screenshot=False):
         import asyncio
         if self._use_hub():
             if self._hub is None:
                 self._hub = MobileHub()
-            result = await asyncio.to_thread(self._hub.dispatch, step)
+            result = await asyncio.to_thread(self._hub.dispatch, step,
+                                             capture_screenshot=capture_screenshot)
             result.setdefault("mode", "hub")
             return result
         result = self.simulator.perform(step, variables)

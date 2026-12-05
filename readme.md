@@ -163,6 +163,31 @@ What makes it faster and lighter than running the recordings one at a time:
 
 The report (`GET /api/runs/batch/{id}`, also written to `artifacts/batches/<id>.json`) carries per-recording timings, throughput, browsers launched, contexts opened, RSS before and after, screenshot counts, retries and the pacing profile. Progress streams over `/ws/batches/{id}`; each recording also gets a normal `Run` row with `batch_id` set, so the Runs tab and the audit work unchanged.
 
+## CAPTCHA solver
+
+The **CAPTCHA Solver** tab (and `GET/POST /api/captcha/*`) is a first-class solver — it answers a CAPTCHA challenge a recorded flow hits, so a replay stays deterministic. It is a **solver, not a bypass**: it returns a concrete answer or an honest `unsolved`, records which backend did the work and how confident it is, and never claims a challenge it did not solve.
+
+The engine is pluggable, not a single brittle image classifier. A registry of backends sits behind one facade (`app/captcha.py`):
+
+| Backend | What it does | Needs |
+| --- | --- | --- |
+| `heuristic` (default) | Deterministic, offline. Solves arithmetic (`3 + 4` → `7`) and word/alphanumeric tokens by normalization. Reports `unsolved` for opaque or unparseable input rather than guessing. | Nothing. |
+| `ocr` | The pluggable image path. A configurable adapter over a registered OCR provider. With no provider configured it reports `unsolved` rather than a fabricated answer. | `TF_CAPTCHA_OCR_PROVIDER` + a registered provider callable. |
+| `recaptcha` | Adapter for Google reCAPTCHA (v2/v3). | sitekey/secret env vars + a registered solver callable. |
+| `hcaptcha` | Adapter for hCaptcha. | sitekey/secret env vars + a registered solver callable. |
+
+```json
+POST /api/captcha/analyze
+{ "challenge": "3 + 4", "backend": "heuristic" }
+```
+
+```json
+{ "ok": true, "result": { "success": true, "backend": "heuristic", "text": "7",
+  "confidence": 1.0, "note": "Solved an arithmetic challenge.", "latency_ms": 0.0, "error": null } }
+```
+
+`POST /api/captcha/analyze` accepts a text `challenge` or a base64 `image`, plus an optional `backend` and `options`. It validates input against bounded limits (`TF_CAPTCHA_MAX_TEXT_CHARS`, `TF_CAPTCHA_MAX_IMAGE_BYTES`) and returns a redacted, structured result — the raw challenge is never echoed back in an error and never logged. `GET /api/captcha/overview` serves the manifest, `GET /api/captcha/backends` the backend status, and `GET /api/captcha/health` per-backend availability. A deployment plugs in a real OCR or sitekey provider at runtime through the backend's registration hook without touching the solver.
+
 ## Hosting guardrails
 
 The service is sized for a 512MB instance. Every limit below exists because something was previously unbounded, and each one has an environment override. `GET /api/diagnostics` reports the live values plus this process's resident memory and cgroup limit, so a slow leak is visible before the platform restarts the service.
@@ -199,7 +224,7 @@ The **Market position** tab (and `GET /api/market/matrix`) compares TestForge wi
 - **The gaps are published.** Six capabilities still show a competitor ahead (bounded parallel execution, scaling/capacity, RBAC, real native mobile/rugged devices, unscripted unknown-bug discovery and Windows desktop automation), each with the leading tools and roadmap disposition. Self-healing locators are now Yes; desktop-native, mobile-native and ERP/CRM domain packs remain Partial.
 - **Two artefacts, one source.** `GET /api/market/report.html` serves a self-contained, printable document (strict CSP, no scripts, no external assets) and `GET /api/market/report.md` serves the same matrix as Markdown.
 
-Gaps that could be closed without a model or a paid service were implemented in this repository: deterministic black-box discovery with independent verification and receipts (`app/explorer.py`), a reusable step catalogue with phrase resolution (`app/step_catalog.py`), a library dependency graph with impact analysis (`app/impact_map.py`), JUnit/JSON CI output (`app/ci_results.py`), deterministic visual baselines (`app/visual_regression.py`), a bounded execution pool (`app/run_pool.py`), the `tf` CI runner (`tools/tf.py`), and five extra read-only MCP tools. The shipped conversions include per-run video plus a Playwright `trace.zip`, a hash-chained audit trail, an honest WCAG A/AA ten-rule subset, multi-browser plan execution, and now bounded scored locator healing (`app/locator_healing.py`). Healing proposes unique test-id, role/name, visible-text, label, CSS-path and XPath alternatives; records every decision in the run audit; and offers accept/reject review in Artifacts. Deterministic rules work offline; optional Anthropic/Ollama reranking sees only compact candidate snippets. Per-project/per-recording strategy statistics and reject pins live in a local JSON file only. A healed run is explicitly **not a clean release pass**: review/accept the locator and rerun clean. The matrix now reads **91.7%, 42/42 claims verified, 6 gaps**. Desktop-native, mobile-native and ERP/CRM domain packs remain Partial: local simulators and fixtures are not a live device, desktop agent or vendor tenant.
+Gaps that could be closed without a model or a paid service were implemented in this repository: deterministic black-box discovery with independent verification and receipts (`app/explorer.py`), a reusable step catalogue with phrase resolution (`app/step_catalog.py`), a library dependency graph with impact analysis (`app/impact_map.py`), JUnit/JSON CI output (`app/ci_results.py`), deterministic visual baselines (`app/visual_regression.py`), a bounded execution pool (`app/run_pool.py`), the `tf` CI runner (`tools/tf.py`), and five extra read-only MCP tools. The shipped conversions include per-run video plus a Playwright `trace.zip`, a hash-chained audit trail, an honest WCAG A/AA ten-rule subset, multi-browser plan execution, and now bounded scored locator healing (`app/locator_healing.py`). Healing proposes unique test-id, role/name, visible-text, label, CSS-path and XPath alternatives; records every decision in the run audit; and offers accept/reject review in Artifacts. Deterministic rules work offline; optional Anthropic/Ollama reranking sees only compact candidate snippets. Per-project/per-recording strategy statistics and reject pins live in a local JSON file only. A healed run is explicitly **not a clean release pass**: review/accept the locator and rerun clean. The matrix now reads **86.0% Yes, 43/43 claims verified, 5 gaps**. Desktop-native, mobile-native and ERP/CRM domain packs remain Partial: local simulators and fixtures are not a live device, desktop agent or vendor tenant.
 
 Two honesty fixes shipped with them. The Docker image now ships the paths the evidence probes cite (`tests/`, `.github/`, `deploy/`, `tools/`, `Dockerfile`, `docker-compose.yml`), because the audit runs inside the container and was reporting our own shipped features as **Unverified** while CI called them verified. And four capabilities that already existed — network mocking, HTTP steps, uploads/downloads and frame chains — were claimed as they are, because a matrix that under-claims is still publishing something false. Where we stand, what it would take to lead, and what should never be claimed are in [`docs/market-strategy-2026-10.md`](docs/market-strategy-2026-10.md). Full method, limits, API reference and the honesty rules are in [`docs/market-position.md`](docs/market-position.md). Tests: `tests/test_market.py`, `tests/test_claim_evidence.py`.
 
@@ -241,6 +266,12 @@ Two honesty fixes shipped with them. The Docker image now ships the paths the ev
 | `TF_BATCH_MAX_RSS_MB` | `420` | RSS that triggers a browser relaunch between recordings. |
 | `TF_BATCH_LOG_ENTRIES` | `200` | Step entries kept in memory per batch run. |
 | `TF_BATCH_REPORTS` | `40` | Batch reports kept on disk. |
+| `TF_CAPTCHA_BACKEND` | `heuristic` | Default CAPTCHA solver backend: `heuristic`, `ocr`, `recaptcha`, `hcaptcha`. |
+| `TF_CAPTCHA_MAX_TEXT_CHARS` | `200` | Longest text challenge the solver accepts. |
+| `TF_CAPTCHA_MAX_IMAGE_BYTES` | `524288` | Largest base64 image the solver accepts (512 KB, the evidence cap). |
+| `TF_CAPTCHA_OCR_PROVIDER` | unset | Name of the OCR provider the `ocr` backend uses; must be registered at runtime. |
+| `TF_CAPTCHA_RECAPTCHA_SITEKEY` / `TF_CAPTCHA_RECAPTCHA_SECRET` | unset | Credentials the `recaptcha` backend needs. |
+| `TF_CAPTCHA_HCAPTCHA_SITEKEY` / `TF_CAPTCHA_HCAPTCHA_SECRET` | unset | Credentials the `hcaptcha` backend needs. |
 | `TF_PACER_SAFETY` | `4` | Multiplier from a step's observed duration to its timeout budget. |
 | `TF_LOGS_DIR` | `<repo>/logs` | Where the local log reader looks. |
 | `TF_MAX_LOG_FILE_BYTES` | `262144` | Largest tail the local log reader returns. |

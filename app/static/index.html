@@ -386,7 +386,8 @@ function App({ access }) {
       ["settings", "⚙️", "Settings"], ["future", "🗺️", "Future release planning"],
       ["qa-agents", "🧰", "QA Agents"],
       ["market", "⚔️", "Market position"],
-      ["intel", "🧠", "QA Intel"]
+      ["intel", "🧠", "QA Intel"],
+      ["captcha", "🧩", "Captcha Solver"]
     ];
   // A hand-off to a hidden tab (footer link, stale state) snaps back to the
   // first tab of whatever set is on screen instead of rendering it anyway.
@@ -425,6 +426,7 @@ function App({ access }) {
       tab === "qa-agents" && e(QAAgentsTab, { project: activeProject, setTab }),
       tab === "market" && e(MarketTab, { setTab }),
       tab === "intel" && e(IntelTab, { setTab }),
+      tab === "captcha" && e(CaptchaSolverTab),
       tab === "settings" && e(SettingsTab),
       tab === "future" && e(FuturePlanningTab),
       e(TabSupportFooter, { tab, setTab })

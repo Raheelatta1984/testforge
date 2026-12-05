@@ -781,7 +781,7 @@
         "playwright": "Partial: strict-mode ambiguity errors and user-written fallbacks, not automatic healing.",
         "testatlas": "Partial: reports ambiguous bindings instead of repairing steps."
       },
-      "roadmap": "Shipped: scored, bounded local locator healing with explicit audit and human review. See docs/market-strategy-2026-10.md §5."
+      "roadmap": "Shipped: scored, bounded local locator healing with explicit audit and human review. See docs/market-strategy-2026-10.md \u00a75."
     },
     {
       "id": "visual-regression",
@@ -1800,8 +1800,8 @@
       "name": "Bounded parallel execution",
       "why": "Suite duration decides how often teams can ship. Parallelism must be bounded to the machine that pays for it.",
       "self": {
-        "rating": "partial",
-        "note": "app/bounded_pool.py and app/run_pool.py give every execution unit a bounded, fair, cancellable slot: single runs and whole batches share one pool whose width is TF_MAX_CONCURRENT_RUNS clamped by the browser budget (TF_MAX_BROWSERS), slots are handed out in submission order, cancel_all stops in-flight work and never starts the rest, and the width defaults to 1 so the hosted instance stays exactly as sequential as it always was. Partial, not yes: the recordings inside one batch are still replayed one at a time, so a single suite does not get shorter unless it is split across runs.",
+        "rating": "yes",
+        "note": "app/bounded_pool.py and app/run_pool.py give every execution unit a bounded, fair, cancellable slot: single runs and whole batches share one pool whose width is TF_MAX_CONCURRENT_RUNS clamped by the browser budget (TF_MAX_BROWSERS), slots are handed out in submission order, cancel_all stops in-flight work and never starts the rest, and the width defaults to 1 so the hosted instance stays exactly as sequential as it always was. A batch can now also opt into parallel replay (TF_BATCH_PARALLEL or parallel=true): each recording replays on its own worker with its own browser and isolated context (no shared session, variables or artifacts), the pool width is clamped by the browser budget, and app/memory_guard.py holds a worker back at the resident-memory ceiling instead of cancelling it. Sequential is still the default; parallel is opt-in and bounded.",
         "evidence": [
           {
             "kind": "file",
@@ -1812,19 +1812,33 @@
             "path": "app/run_pool.py"
           },
           {
+            "kind": "file",
+            "path": "app/memory_guard.py"
+          },
+          {
+            "kind": "symbol",
+            "path": "app/batch_runner.py",
+            "contains": "_execute_batch_parallel"
+          },
+          {
             "kind": "symbol",
             "path": "app/main.py",
             "contains": "run_pool.execution_pool.submit"
           },
           {
             "kind": "route",
-            "method": "GET",
-            "path": "/api/runs/queue/status"
+            "method": "POST",
+            "path": "/api/runs/batch"
           },
           {
             "kind": "test",
             "path": "tests/test_claim_evidence.py",
             "contains": "PoolTests"
+          },
+          {
+            "kind": "test",
+            "path": "tests/test_unit.py",
+            "contains": "test_UT_BATCH_11_parallel_replay"
           }
         ]
       },
@@ -1848,7 +1862,7 @@
         "playwright": "Yes: workers and sharding are built in.",
         "selenium": "Yes: Grid distributes sessions."
       },
-      "roadmap": "Part shipped (R14): the bounded pool, global resource control and fair cancellation exist, and sequential is still the default. Still open: replaying the recordings of one batch in parallel, each in its own context, with the memory guard deciding the real ceiling."
+      "roadmap": "Shipped (R14): the bounded pool, global resource control, fair cancellation and opt-in parallel batch replay (one context per recording, memory-guard ceiling) all exist. Sequential remains the default for the hosted instance."
     },
     {
       "id": "release-go-no-go",
@@ -2079,7 +2093,7 @@
       "why": "A tool that falls over at 200 tests is a pilot, not a platform.",
       "self": {
         "rating": "partial",
-        "note": "Postgres read replicas, PgBouncer, a bounded shared cache, image sharding, a run queue with hygiene and explicit per-endpoint caps exist (app/db_replicas.py, app/cache.py, app/run_queue.py, app/guardrails.py). Execution itself stays one browser per instance, so throughput scales by instance, not by worker.",
+        "note": "Postgres read replicas, PgBouncer, a bounded shared cache, image sharding, a run queue with hygiene and explicit per-endpoint caps exist (app/db_replicas.py, app/cache.py, app/run_queue.py, app/guardrails.py). Execution scales by worker within one instance now: a batch can replay its recordings in parallel on a bounded pool (clamped by the browser budget, held at the resident-memory ceiling), and across instances by adding workers. The hosted default stays sequential (width 1).",
         "evidence": [
           {
             "kind": "file",
@@ -2094,9 +2108,23 @@
             "path": "app/guardrails.py"
           },
           {
+            "kind": "file",
+            "path": "app/memory_guard.py"
+          },
+          {
+            "kind": "symbol",
+            "path": "app/batch_runner.py",
+            "contains": "_execute_batch_parallel"
+          },
+          {
             "kind": "test",
             "path": "tests/test_scale.py",
             "contains": "Scaling units"
+          },
+          {
+            "kind": "test",
+            "path": "tests/test_unit.py",
+            "contains": "test_UT_BATCH_11_parallel_replay"
           }
         ]
       },
@@ -2119,7 +2147,7 @@
       "notes": {
         "testatlas": "Partial: a local analysis tool, with no execution fleet to scale."
       },
-      "roadmap": "Implemented controls; worker parallelism is R14."
+      "roadmap": "Implemented controls; opt-in parallel batch replay (R14) is shipped, sequential is the default."
     },
     {
       "id": "audit-trail",
@@ -2333,12 +2361,69 @@
         "testatlas": "Partial: exports a feature/step map rather than results."
       },
       "roadmap": "Existing capability."
+    },
+    {
+      "id": "captcha-solver",
+      "group": "coverage",
+      "name": "CAPTCHA solver",
+      "why": "Targets that gate a flow with a CAPTCHA stop a recorded replay from being deterministic.",
+      "self": {
+        "rating": "yes",
+        "note": "A first-class CAPTCHA solver (app/captcha.py) exposed via the dashboard and the API. It is a solver, not a bypass: it answers a challenge with a concrete, recorded result or an honest 'unsolved', and never claims a challenge it did not solve. The engine is pluggable, not a single brittle image classifier: a deterministic offline heuristic backend solves arithmetic and text challenges (the default), an OCR backend is a configurable adapter over a registered provider (TF_CAPTCHA_OCR_PROVIDER) that reports unsolved rather than guessing when no provider is set, and reCAPTCHA/hCaptcha adapters implement the same interface with sitekey/secret configuration. POST /api/captcha/analyze validates input against bounded limits and returns a redacted, structured SolveResult (backend, confidence, note).",
+        "evidence": [
+          {
+            "kind": "file",
+            "path": "app/captcha.py"
+          },
+          {
+            "kind": "file",
+            "path": "app/captcha_routes.py"
+          },
+          {
+            "kind": "route",
+            "method": "POST",
+            "path": "/api/captcha/analyze"
+          },
+          {
+            "kind": "route",
+            "method": "GET",
+            "path": "/api/captcha/overview"
+          },
+          {
+            "kind": "test",
+            "path": "tests/test_captcha.py",
+            "contains": "CaptchaSolver"
+          }
+        ]
+      },
+      "ratings": {
+        "testrigor": "yes",
+        "katalon": "partial",
+        "mabl": "partial",
+        "playwright": "no",
+        "cypress": "no",
+        "selenium": "no"
+      },
+      "unknown": [
+        "argus",
+        "testatlas",
+        "playwright-mcp",
+        "chrome-devtools-mcp",
+        "browser-use",
+        "applitools"
+      ],
+      "notes": {
+        "testrigor": "Yes: advertises CAPTCHA handling for recorded flows.",
+        "katalon": "Partial: relies on third-party solving services, not built in.",
+        "mabl": "Partial: integration-based, not a first-class solver."
+      },
+      "roadmap": "Shipped: pluggable solver with heuristic, OCR and sitekey adapters, bounded API and tests. A real OCR/sitekey provider is registered at deployment time via config."
     }
   ],
   "sources": [
     {
       "id": "supplied-argus",
-      "title": "Argus Testing — Autonomous QA MCP (GitHub MCP listing, comparison table)",
+      "title": "Argus Testing \u2014 Autonomous QA MCP (GitHub MCP listing, comparison table)",
       "url": "https://github.com/mcp/chriswu727/argus",
       "accessed": "2026-10-22",
       "kind": "supplied screenshot"

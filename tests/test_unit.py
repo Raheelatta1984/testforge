@@ -4121,6 +4121,72 @@ class BatchExecutionTests(unittest.TestCase):
         self.assertEqual(guardrails.browser_budget.report()["active"], 0,
                          "the slot is released when the batch ends")
 
+    @patch.dict(os.environ, {"TF_MAX_CONCURRENT_RUNS": "4"})
+    def test_UT_BATCH_11_parallel_replay_runs_each_recording_isolated(self):
+        """Parallel batch replay: one worker and one context per recording.
+
+        Every recording gets its own browser, own context and own page, so no
+        two share a session or artifacts. The browser budget and the memory
+        guard bound the real concurrency, and the report says so.
+        """
+        from unittest.mock import patch as mock_patch
+        from app import guardrails
+        from app.batch_runner import execute_batch
+        from tests.fakes import BatchFakePlaywright
+        ids = [self._make_recording(f"batch-p-{index}", self.STEPS)[0] for index in range(3)]
+        batch_id, run_ids = self._make_batch(ids)
+        fake = BatchFakePlaywright(known=["#go"])
+        with mock_patch.object(guardrails, "MAX_CONCURRENT_BROWSERS", 4),              mock_patch.object(guardrails.browser_budget, "limit", 4):
+            report = asyncio.run(execute_batch(
+                batch_id, None, playwright_factory=lambda: fake,
+                screenshots="none", pacer=AdaptivePacerForTest(), parallel=True))
+        self.assertTrue(report["parallel"])
+        self.assertGreaterEqual(report["workers"], 2)
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["passed"], 3)
+        self.assertEqual(report["failed"], 0)
+        # One browser per worker (not one for the whole batch): isolation is
+        # the point, so a launch per recording is the expected shape here.
+        self.assertEqual(fake.launches, 3)
+        self.assertEqual(len(fake.pages), 3, "each recording replayed on its own page")
+        self.assertEqual(len(fake.browsers), 3)
+        self.assertTrue(all(browser.closed for browser in fake.browsers))
+        self.assertTrue(all(context.closed for context in
+                            [context for browser in fake.browsers for context in browser.contexts]))
+        # The memory guard and pool report are part of the parallel report.
+        self.assertIn("memory_guard", report)
+        self.assertEqual(report["memory_guard"]["ceiling_mb"], report["resources"]["memory_guard_mb"])
+        self.assertIn("pool", report)
+        self.assertEqual(report["isolation"],
+                         "one context per recording: no shared session, variables or artifacts")
+        with SessionLocal() as db:
+            for run_id in run_ids:
+                run = db.get(Run, run_id)
+                self.assertEqual(run.status, "passed")
+                self.assertEqual(run.batch_id, batch_id)
+
+    def test_UT_BATCH_12_parallel_replay_respects_cancellation(self):
+        """A cancelled batch leaves the not-yet-started workers cancelled."""
+        from app import guardrails
+        from app.batch_runner import execute_batch, request_cancel
+        from tests.fakes import BatchFakePlaywright
+        ids = [self._make_recording(f"batch-c-{index}", self.STEPS)[0] for index in range(3)]
+        batch_id, run_ids = self._make_batch(ids)
+        fake = BatchFakePlaywright(known=["#go"])
+        request_cancel(batch_id)
+        report = asyncio.run(execute_batch(
+            batch_id, None, playwright_factory=lambda: fake,
+            screenshots="none", pacer=AdaptivePacerForTest(), parallel=True))
+        self.assertTrue(report["parallel"])
+        self.assertEqual(report["status"], "cancelled")
+        self.assertEqual(report["failed"], 0)
+        with SessionLocal() as db:
+            for run_id in run_ids:
+                run = db.get(Run, run_id)
+                self.assertEqual(run.status, "cancelled")
+        from app.batch_runner import _CANCELLED
+        _CANCELLED.discard(batch_id)
+
 
 class AzureGuideTests(unittest.TestCase):
     """The Azure tab reads the deployment guide that ships in docs/."""

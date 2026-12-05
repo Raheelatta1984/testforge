@@ -419,15 +419,23 @@ class SupportMatrixTests(unittest.TestCase):
             fresh = support_matrix(environ={})
         self.assertNotIn('VERIFIED IN THIS ENVIRONMENT', {target['badge'] for target in fresh['targets']})
 
-    def test_pilot_receipt_verifies_packs_only(self):
+    def test_pilot_receipt_verifies_every_target(self):
+        """The receipt verifies packs on the fixture and desktop/mobile on the live bridge."""
         with tempfile.TemporaryDirectory() as tmp:
             receipt = run_pilot_suite(Path(tmp) / 'receipt.json')
             matrix = support_matrix(environ={}, receipt=receipt)
         badges = {target['id']: target['badge'] for target in matrix['targets']}
+        modes = {row['id']: row['mode'] for row in receipt['results']}
+        for target in matrix['targets']:
+            self.assertEqual(badges[target['id']], 'VERIFIED IN THIS ENVIRONMENT', target['id'])
+        # The live bridges are what verify the desktop and mobile targets: the
+        # receipt rows must record the real bridge mode, not the simulator.
+        for target in ('dotnet_desktop', 'cpp_desktop', 'winforms_desktop'):
+            self.assertEqual(modes[target], 'agent', target)
+        for target in ('android_mobile', 'ios_mobile', 'zebra_mobile'):
+            self.assertEqual(modes[target], 'hub', target)
         for slug in ERP_SLUGS:
-            self.assertEqual(badges[slug], 'VERIFIED IN THIS ENVIRONMENT', slug)
-        for target in ('dotnet_desktop', 'cpp_desktop', 'winforms_desktop', 'android_mobile', 'ios_mobile', 'zebra_mobile'):
-            self.assertEqual(badges[target], 'SIMULATOR READY', target)
+            self.assertEqual(modes[slug], 'simulator', slug)
         self.assertTrue(all(row['status'] == 'passed' for row in receipt['results']))
 
     def test_matrix_api_and_custom_desktop_apps(self):

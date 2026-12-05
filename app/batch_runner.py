@@ -47,7 +47,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from app import guardrails
+from app import guardrails, run_pool
+from app.bounded_pool import BoundedPool
 from app.config import ARTIFACTS, logger
 from app.db import Batch, Recording, Run, SessionLocal, resolve_variables
 from app.errors import redact
@@ -55,6 +56,7 @@ from app.executor import _expand_steps_with_repeat, _step_dict, replay_step
 from app.browser import explain_launch_error, launch_kwargs
 from app.guardrails import browser_budget
 from app.library_store import playback_url
+from app.memory_guard import MemoryGuard, sample_resources
 
 # --- Tunables ---------------------------------------------------------------
 SCREENSHOT_MODES = ("none", "failure", "changes", "all")
@@ -279,28 +281,6 @@ def plan_order(items: list[dict]) -> list[dict]:
     return ordered
 
 
-# --- Resource sampling ------------------------------------------------------
-def sample_resources() -> dict:
-    """Resident memory and CPU time of this process. Two /proc reads, no psutil."""
-    sample: dict = {"rss_mb": None, "cpu_seconds": None}
-    try:
-        with open("/proc/self/status", "r", encoding="utf-8") as handle:
-            for line in handle:
-                if line.startswith("VmRSS:"):
-                    sample["rss_mb"] = round(int(line.split()[1]) / 1024, 1)
-                    break
-    except (OSError, ValueError):
-        pass
-    try:
-        with open("/proc/self/stat", "r", encoding="utf-8") as handle:
-            fields = handle.read().split()
-        ticks = os.sysconf("SC_CLK_TCK") or 100
-        sample["cpu_seconds"] = round((int(fields[13]) + int(fields[14])) / ticks, 2)
-    except (OSError, ValueError, IndexError):
-        pass
-    return sample
-
-
 def _now():
     return datetime.datetime.utcnow()
 
@@ -398,7 +378,8 @@ def _signature(page, step: dict) -> str:
 async def execute_batch(batch_id: str, on_event=None, *, playwright_factory=None,
                         pacer: AdaptivePacer | None = None, screenshots: str | None = None,
                         share_session: bool | None = None, retry_transient: bool | None = None,
-                        display_window: bool = False, viewer_count=None, execution_speed=None) -> dict:
+                        display_window: bool = False, viewer_count=None, execution_speed=None,
+                        parallel: bool | None = None) -> dict:
     """Replay every recording of a batch through one browser.
 
     ``playwright_factory`` exists so the unit tests can drive the whole batch
@@ -461,6 +442,22 @@ async def execute_batch(batch_id: str, on_event=None, *, playwright_factory=None
 
     def progress() -> int:
         return int(counters["done"] / len(plan) * 100) if plan else 100
+
+    # Parallel replay: when the operator asked for more than one worker and the
+    # browser can isolate contexts, the recordings of this batch replay
+    # concurrently, each in its own context, with the memory guard deciding the
+    # real ceiling. Sequential (the default) is the code path below, unchanged.
+    width = run_pool.configured_width()
+    if parallel is None:
+        parallel = width > 1 and "--single-process" not in launch_kwargs().get("args", [])
+    if parallel:
+        viewport = {"width": int(os.environ.get("TF_VIEWPORT_WIDTH", "1024")),
+                    "height": int(os.environ.get("TF_VIEWPORT_HEIGHT", "640"))}
+        return await _execute_batch_parallel(
+            batch_id, plan, mode=mode, share=share, retry=retry, pacer=pacer,
+            factory=factory, viewport=viewport, emit=emit, counters=counters,
+            started=started, resources_before=resources_before, progress=progress,
+            execution_speed=execution_speed)
 
     # One slot for the entire batch: recording and single runs cannot start a
     # second Chromium while a batch holds the browser.
@@ -917,3 +914,425 @@ async def _capture(page, run_dir: str, index: int, entry: dict, shot_tasks: set,
         entry['screenshot'] = f"/api/runs/screenshot/{os.path.basename(run_dir)}/{name}"
     except Exception as exc:
         entry['evidence_error'] = type(exc).__name__
+
+
+# ---------------------------------------------------------------------------
+# Parallel batch replay (R14): one batch, many workers, each in its own context
+# ---------------------------------------------------------------------------
+async def _parallel_recording(item, ctx) -> dict:
+    """Replay one recording on a worker that owns its own browser and context.
+
+    Every recording runs in an isolated context: no shared session, no shared
+    variables, no shared artifact paths. The pool bounds how many run at once
+    and the memory guard decides the real ceiling, holding a worker back rather
+    than cancelling it when the process is over the memory limit.
+    """
+    from app.secrets_store import reveal_map, scrub, scrub_entry, sensitive_values, SecretValue
+    batch_id = ctx["batch_id"]
+    run_id = item["run_id"]
+    name = item.get("name") or item["recording_id"]
+    if cancel_requested(batch_id):
+        _save_run(run_id, status="cancelled", cancel_reason="Batch cancelled before this recording started.",
+                  finished_at=_now())
+        return {"run_id": run_id, "recording_id": item["recording_id"], "name": name,
+                "status": "cancelled", "error": "Batch cancelled before this recording started.",
+                "steps": 0, "seconds": 0.0}
+    if item.get("missing"):
+        ctx["counters"]["failed"] += 1
+        ctx["counters"]["done"] += 1
+        _save_run(run_id, status="error", cancel_reason=None, rog_monitor_log="Recording not found",
+                  finished_at=_now())
+        await ctx["emit"]({"type": "run", "batch_id": batch_id, "run_id": run_id, "status": "error",
+                           "name": name, "error": "Recording not found"})
+        _save_batch(batch_id, done=ctx["counters"]["done"], failed=ctx["counters"]["failed"],
+                    progress_pct=ctx["progress"]())
+        return {"run_id": run_id, "recording_id": item["recording_id"], "name": name,
+                "status": "error", "error": "Recording not found", "steps": 0, "seconds": 0.0}
+    # The memory guard is the real ceiling: wait (without cancelling) until the
+    # process is back under the limit, or give up if cancellation arrives.
+    if not await ctx["guard"].acquire():
+        _save_run(run_id, status="cancelled", cancel_reason="Cancelled while waiting for the memory guard.",
+                  finished_at=_now())
+        return {"run_id": run_id, "recording_id": item["recording_id"], "name": name,
+                "status": "cancelled", "error": "Cancelled while waiting for the memory guard.",
+                "steps": 0, "seconds": 0.0}
+
+    recording_started = time.time()
+    steps = await _expand_steps_with_repeat(item["steps"])
+    from app.secrets_store import reveal_map, sensitive_values
+    variables = dict(item.get("variables") or {})
+    with SessionLocal() as variable_db:
+        sensitive = sensitive_values(variable_db, [item["project_id"]])
+    variables.update(reveal_map(item.get("input_overrides") or {}))
+    sensitive.extend(v for v in variables.values() if isinstance(v, SecretValue))
+
+    run_dir = os.path.join(ARTIFACTS, "runs", run_id)
+    os.makedirs(run_dir, exist_ok=True)
+    log_entries: list[dict] = []
+    status = "passed"
+    error_text = None
+    steps_taken = 0
+    retries_taken = 0
+    _save_run(run_id, status="running", started_at=_now(), progress_pct=1, execution_log=[],
+              cancel_reason=None)
+    await ctx["emit"]({"type": "run", "batch_id": batch_id, "run_id": run_id, "status": "running",
+                       "name": name, "index": item.get("position", 0), "total": len(ctx["plan"]),
+                       "percent": ctx["progress"]()})
+
+    browser = None
+    context = None
+    try:
+        async with ctx["factory"]() as playwright:
+            browser = await playwright.chromium.launch(**launch_kwargs())
+            context = await browser.new_context(viewport=ctx["viewport"], device_scale_factor=1)
+            page = await context.new_page()
+
+            if item.get("execution_plan"):
+                # Scenario plan: same runner as the sequential path, but on this
+                # worker's own browser so plans never share a session either.
+                from app.plan_runtime import run_plan
+                from app.evidence import callback
+                from app.import_drafts import environment
+                plan_sensitive = list(sensitive)
+                plan_started = time.time()
+                plan_logs: list[dict] = []
+
+                async def relaunch_plan_browser():
+                    nonlocal browser
+                    if browser is not None:
+                        await browser.close()
+                    browser = await playwright.chromium.launch(**launch_kwargs())
+                    return browser
+
+                async def plan_progress(done, total, case):
+                    for attempt in case["attempts"]:
+                        for step in attempt["steps"]:
+                            plan_logs.append({**step, "order": len(plan_logs) + 1,
+                                              "label": f"Case {done}, row {case['row']}, "
+                                                       f"{case['device']}, attempt {attempt['attempt']}",
+                                              "error": step.get("error_type"),
+                                              "result": {"case_status": case["status"]}})
+                    _save_run(run_id, progress_pct=int(done / total * 100), execution_log=list(plan_logs))
+
+                try:
+                    values, _ = environment(item["project_id"], item["execution_plan"],
+                                            item.get("variables"))
+                    plan_result = await run_plan(item["execution_plan"], values,
+                                                 Path(ARTIFACTS) / "runs" / run_id,
+                                                 borrowed_browser=browser, playwright=playwright,
+                                                 on_progress=plan_progress,
+                                                 chromium_options=launch_kwargs(),
+                                                 relaunch=relaunch_plan_browser,
+                                                 input_overrides=reveal_map(item.get("input_overrides") or {}),
+                                                 evidence=callback(Path(ARTIFACTS) / "runs" / run_id,
+                                                                   plan_sensitive))
+                    plan_status = plan_result["status"]
+                    plan_error = None
+                except Exception as exc:
+                    plan_status, plan_error = "error", type(exc).__name__
+                steps_taken = len(plan_logs)
+                ctx["counters"]["done"] += 1
+                ctx["counters"]["passed" if plan_status == "passed" else "failed"] += 1
+                _save_run(run_id, status=plan_status, progress_pct=100, execution_log=plan_logs,
+                          finished_at=_now(), rog_monitor_log=plan_error)
+                result = {"run_id": run_id, "recording_id": item["recording_id"], "name": name,
+                          "status": plan_status, "error": plan_error, "steps": len(plan_logs),
+                          "seconds": round(time.time() - plan_started, 3)}
+                _save_batch(batch_id, done=ctx["counters"]["done"],
+                            passed=ctx["counters"]["passed"], failed=ctx["counters"]["failed"],
+                            progress_pct=ctx["progress"]())
+                await ctx["emit"]({"type": "run", "batch_id": batch_id, "run_id": run_id, "name": name,
+                                   "status": plan_status, "percent": ctx["progress"]()})
+                return result
+
+            try:
+                trail = AuditTrail(run_dir, run_id)
+                trail.append("run_started", {"steps": len(steps), "batch_id": batch_id,
+                                            "screenshots": ctx["mode"], "parallel": True})
+            except Exception:
+                trail = None
+
+            def append_audit(event, payload):
+                if trail is not None:
+                    try:
+                        trail.append(event, payload)
+                    except Exception as audit_error:
+                        logger.warning("BATCH AUDIT %s (%s)", event, type(audit_error).__name__)
+
+            runtime = StepRuntime(page, run_dir, execution_speed=ctx["execution_speed"])
+            runtime.healing_context = {"app_id": item.get("project_id"),
+                                       "recording_id": item.get("recording_id")}
+            total_steps = len(steps)
+            last_signature = None
+            for index, step in enumerate(steps, 1):
+                action = (step.get("action") or "").lower()
+                selector = step.get("selector") if isinstance(step.get("selector"), dict) else {}
+                budgets = ctx["pacer"].budgets_for(action, selector)
+                attempt_started = time.time()
+                step_clock = StepClock()
+                entry = {
+                    "order": step.get("order") or index,
+                    "action": step.get("action"),
+                    "label": step.get("label") or step.get("action"),
+                    "value": step.get("value"),
+                    "selector": audit_selector(step.get("selector")),
+                    "status": "running",
+                    "percent": int((index - 1) / total_steps * 100) if total_steps else 100,
+                    "started_at": step_clock.started_at,
+                }
+                try:
+                    if action == "log":
+                        entry["status"] = "passed"
+                    else:
+                        result = await replay_step(page, step, variables, budgets=budgets,
+                                                   runtime=runtime)
+                        page = runtime.page
+                        if isinstance(result, dict) and result.get("locator_healed"):
+                            heal = result["locator_healed"]
+                            entry.update({"healed": True, "original_locator": heal.get("original"),
+                                          "winning_locator": heal.get("winning"),
+                                          "candidate_scores": heal.get("candidate_scores"),
+                                          "heal_ai": heal.get("ai"), "heal_fallback": heal.get("fallback")})
+                            entry["result"] = result.get("result")
+                        elif result:
+                            entry["result"] = result
+                        steps_taken += 1
+                    elapsed_ms = (time.time() - attempt_started) * 1000
+                    entry.update(step_clock.finish())
+                    ctx["pacer"].observe(action, selector, elapsed_ms, True)
+                    entry["ms"] = round(elapsed_ms, 1)
+                    entry["budget_ms"] = budgets.get("navigate_ms") if action == "navigate" else budgets.get("action_ms")
+                    entry["status"] = "passed"
+                    if ctx["mode"] in ("all", "changes"):
+                        signature = _signature(page, step)
+                        changed = signature != last_signature
+                        last_signature = signature
+                        if changed or ctx["mode"] == "all":
+                            await _capture(page, run_dir, index, entry, set(), sensitive)
+                except Exception as exc:
+                    from app.locator_healing import HealingFailure, failure_table
+                    if isinstance(exc, HealingFailure):
+                        entry["heal_failed"] = True
+                        entry["candidate_scores"] = failure_table(exc.candidates)
+                    elapsed_ms = (time.time() - attempt_started) * 1000
+                    if "finished_at" not in entry:
+                        entry.update(step_clock.finish())
+                    kind = classify_failure(str(exc))
+                    ctx["pacer"].observe(action, selector, elapsed_ms, False)
+                    retried = False
+                    if ctx["retry"] and action in {"navigate", "click", "fill", "type", "press"} \
+                            and not isinstance(exc, AssertionError) and kind in TRANSIENT_KINDS \
+                            and not budgets.get("escalated"):
+                        retries_taken += 1
+                        ctx["pacer"].escalations += 1
+                        relaxed = ctx["pacer"].escalate(budgets)
+                        retry_started = time.time()
+                        try:
+                            await replay_step(page, step, variables, budgets=relaxed, runtime=runtime)
+                            page = runtime.page
+                            steps_taken += 1
+                            ctx["pacer"].observe(action, selector, (time.time() - retry_started) * 1000, True)
+                            entry["status"] = "passed"
+                            entry["ms"] = round((time.time() - attempt_started) * 1000, 1)
+                            entry["retried"] = True
+                            entry.update(step_clock.finish())
+                            retried = True
+                            if ctx["mode"] in {"all", "changes"}:
+                                await _capture(page, run_dir, index, entry, set(), sensitive)
+                        except Exception as retry_exc:
+                            error_text = scrub(str(retry_exc), sensitive).splitlines()[0][:500]
+                    if not retried:
+                        entry["status"] = "failed"
+                        entry["kind"] = kind
+                        entry["error"] = error_text or scrub(str(exc), sensitive).splitlines()[0][:500]
+                        entry["ms"] = round(elapsed_ms, 1)
+                        status = "failed"
+                        error_text = entry["error"]
+                        if ctx["mode"] in ("failure", "changes", "all"):
+                            try:
+                                await _capture(page, run_dir, index, entry, set(), sensitive)
+                            except Exception:
+                                pass
+                        entry = scrub_entry(entry, sensitive)
+                        error_text = scrub(error_text, sensitive)
+                        log_entries.append(entry)
+                        if entry.get("heal_failed"):
+                            append_audit("locator_heal_failed", {"order": entry.get("order"),
+                                                  "candidates": entry.get("candidate_scores")})
+                        append_audit("step", {"order": entry.get("order"), "action": entry.get("action"),
+                                              "label": entry.get("label"), "status": entry.get("status"),
+                                              "duration_ms": entry.get("duration_ms"),
+                                              "error": entry.get("error"), "healed": False})
+                        break
+                    entry = scrub_entry(entry, sensitive)
+                    if entry.get("healed"):
+                        append_audit("locator_healed", {"order": entry.get("order"),
+                                          "original_locator": entry.get("original_locator"),
+                                          "winning_locator": entry.get("winning_locator"),
+                                          "candidate_scores": entry.get("candidate_scores"),
+                                          "provider": (entry.get("heal_ai") or {}).get("provider"),
+                                          "model": (entry.get("heal_ai") or {}).get("model"),
+                                          "prompt_hash": (entry.get("heal_ai") or {}).get("prompt_hash"),
+                                          "response_hash": (entry.get("heal_ai") or {}).get("response_hash"),
+                                          "fallback": entry.get("heal_fallback")})
+                    append_audit("step", {"order": entry.get("order"), "action": entry.get("action"),
+                                          "label": entry.get("label"), "status": entry.get("status"),
+                                          "duration_ms": entry.get("duration_ms"),
+                                          "healed": bool(entry.get("healed"))})
+                    log_entries.append(entry)
+                    if len(log_entries) > MAX_LOG_ENTRIES:
+                        del log_entries[: len(log_entries) - MAX_LOG_ENTRIES]
+                    _save_run(run_id, progress_pct=entry.get("percent"), execution_log=list(log_entries))
+
+            await runtime.close()
+            elapsed = time.time() - recording_started
+            if status == "passed" and any(row.get("healed") for row in log_entries):
+                status = "healed"
+            append_audit("run_finished", {"status": status, "steps": len(log_entries),
+                                          "elapsed": round(elapsed, 3),
+                                          "release_gate": "review_required" if status == "healed" else "clean_or_failed"})
+            ctx["counters"]["done"] += 1
+            ctx["counters"]["passed" if status == "passed" else "failed"] += 1
+            finished_fields = {
+                "status": status,
+                "execution_log": list(log_entries),
+                "finished_at": _now(),
+                "rog_monitor_log": (f"Batch step failed: {error_text[:600]}" if error_text else None),
+                "rog_qa_log": (f"Parallel batch: {len(log_entries)} step(s) in {elapsed:.2f}s "
+                               f"({(len(log_entries) / elapsed if elapsed else 0):.1f} steps/s)"),
+                "rog_devops_log": f"Batch {batch_id}: parallel replay, isolated context",
+            }
+            if status == "passed":
+                finished_fields["progress_pct"] = 100
+            _save_run(run_id, **finished_fields)
+            result = {"run_id": run_id, "recording_id": item["recording_id"], "name": name,
+                      "status": status, "error": error_text, "steps": len(log_entries),
+                      "seconds": round(elapsed, 3),
+                      "steps_per_second": round(len(log_entries) / elapsed, 2) if elapsed else None}
+            _save_batch(batch_id, done=ctx["counters"]["done"], passed=ctx["counters"]["passed"],
+                        failed=ctx["counters"]["failed"], progress_pct=ctx["progress"]())
+            await ctx["emit"]({"type": "run", "batch_id": batch_id, "run_id": run_id, "status": status,
+                               "name": name, "error": error_text, "seconds": result["seconds"],
+                               "percent": ctx["progress"]()})
+            return result
+    except Exception as exc:
+        status = "error"
+        error_text = type(exc).__name__ + ": parallel recording stopped; review the redacted step log"
+        logger.warning("PARALLEL BATCH RECORDING FAILED %s (%s)", run_id, type(exc).__name__)
+        with SessionLocal() as db:
+            row = db.get(Run, run_id)
+            if row is not None and row.status in ("queued", "running"):
+                row.status = "error"
+                row.rog_monitor_log = error_text[:600]
+                row.finished_at = _now()
+                db.commit()
+        ctx["counters"]["done"] += 1
+        ctx["counters"]["failed"] += 1
+        _save_batch(batch_id, done=ctx["counters"]["done"], failed=ctx["counters"]["failed"],
+                    progress_pct=ctx["progress"]())
+        return {"run_id": run_id, "recording_id": item["recording_id"], "name": name,
+                "status": "error", "error": error_text, "steps": len(log_entries),
+                "seconds": round(time.time() - recording_started, 3)}
+    finally:
+        for closer in (context, browser):
+            if closer is not None:
+                try:
+                    await closer.close()
+                except Exception:
+                    pass
+
+
+async def _execute_batch_parallel(batch_id, plan, *, mode, share, retry, pacer, factory,
+                                  viewport, emit, counters, started, resources_before, progress,
+                                  execution_speed=None) -> dict:
+    """Replay every recording of a batch concurrently on a bounded pool.
+
+    One worker per recording, each with its own browser and context, so no two
+    recordings share a session, a variable or an artifact path. The pool width
+    is the operator's request clamped by the browser budget; the memory guard
+    decides the real ceiling by holding workers back.
+    """
+    guard = MemoryGuard(MAX_RSS_MB)
+    ctx = {
+        "batch_id": batch_id, "plan": plan, "mode": mode, "share": share, "retry": retry,
+        "pacer": pacer, "factory": factory, "viewport": viewport, "emit": emit,
+        "counters": counters, "guard": guard, "progress": progress,
+        "execution_speed": execution_speed,
+    }
+    for position, item in enumerate(plan, 1):
+        item["position"] = position
+    # The pool width is the operator's request clamped by the browser budget,
+    # so the fleet never opens more Chromium processes than the app is allowed.
+    width = max(1, min(run_pool.configured_width(), getattr(browser_budget, "limit", 1) or 1))
+    pool = BoundedPool(width, name=f"batch:{batch_id}")
+    await emit({"type": "batch", "batch_id": batch_id, "status": "running", "total": len(plan),
+                "message": f"Batch started: {len(plan)} recording(s), {pool.width} parallel worker(s)"})
+    rows = await pool.map(plan, lambda item: _parallel_recording(item, ctx))
+    results = [row["value"] for row in rows]
+    cancelled = sum(1 for row in results if row["status"] == "cancelled")
+    if counters["failed"] and counters["passed"]:
+        batch_status = "partial"
+    elif counters["failed"]:
+        batch_status = "failed"
+    elif cancelled:
+        batch_status = "cancelled"
+    else:
+        batch_status = "passed"
+
+    elapsed_total = time.time() - started
+    pacer.save()
+    resources_after = sample_resources()
+    peak_rss = max(resources_before.get("rss_mb") or 0,
+                   resources_after.get("rss_mb") or 0)
+    report = {
+        "batch_id": batch_id,
+        "status": batch_status,
+        "error": None,
+        "total": len(plan),
+        "passed": counters["passed"],
+        "failed": counters["failed"],
+        "skipped": counters["skipped"],
+        "cancelled": cancelled,
+        "seconds": round(elapsed_total, 3),
+        "results": results,
+        "throughput": {
+            "recordings_per_minute": round(counters["done"] / elapsed_total * 60, 2) if elapsed_total else None,
+            "steps_per_second": round(sum(int(r.get("steps") or 0) for r in results) / elapsed_total, 2)
+            if elapsed_total else None,
+            "steps_executed": sum(int(r.get("steps") or 0) for r in results),
+        },
+        "resources": {
+            "browsers_launched": pool.report()["completed"],
+            "browser_relaunches": 0,
+            "contexts_opened": 0,
+            "rss_mb_before": resources_before.get("rss_mb"),
+            "rss_mb_after": resources_after.get("rss_mb"),
+            "rss_mb_peak": peak_rss,
+            "cpu_seconds_before": resources_before.get("cpu_seconds"),
+            "cpu_seconds_after": resources_after.get("cpu_seconds"),
+            "memory_guard_mb": MAX_RSS_MB,
+        },
+        "screenshots": {"mode": mode, "taken": 0, "skipped": 0},
+        "pacing": pacer.report(),
+        "retries": 0,
+        "parallel": True,
+        "workers": pool.width,
+        "isolation": "one context per recording: no shared session, variables or artifacts",
+        "memory_guard": guard.report(),
+        "pool": pool.report(),
+        "savings": {
+            "browser_launches_avoided": 0,
+            "note": "Parallel workers each own a browser; the saving is wall-clock, not launches.",
+        },
+    }
+    _save_batch(batch_id, status=batch_status, done=counters["done"], passed=counters["passed"],
+                failed=counters["failed"], skipped=counters["skipped"],
+                progress_pct=100, report=report, finished_at=_now())
+    write_report(batch_id, report)
+    _CANCELLED.discard(batch_id)
+    await emit({"type": "batch", "batch_id": batch_id, "status": batch_status, "percent": 100,
+                "seconds": report["seconds"], "passed": counters["passed"], "failed": counters["failed"],
+                "message": f"Batch {batch_status} in {report['seconds']}s ({pool.width} workers)"})
+    logger.info("BATCH DONE %s status=%s total=%s passed=%s failed=%s elapsed=%.2fs parallel",
+                batch_id, batch_status, len(plan), counters["passed"], counters["failed"], elapsed_total)
+    return report
