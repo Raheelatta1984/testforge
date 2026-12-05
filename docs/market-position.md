@@ -105,22 +105,25 @@ repository, without a model and without a paid service**, were implemented:
 | MCP tools beyond test execution | Five extra read-only MCP tools: `market_position`, `market_gaps`, `resolve_step`, `step_search`, `impact_analysis` | `app/qa_agents/mcp_server.py` |
 | CAPTCHA handling for recorded flows (testRigor) | A first-class pluggable **CAPTCHA solver** (not a bypass): deterministic offline heuristic backend, configurable OCR adapter, and reCAPTCHA/hCaptcha adapters behind one interface; bounded, redacted API | `app/captcha.py`, `POST /api/captcha/analyze`, `GET /api/captcha/overview` |
 
-Gaps that were **not** closed are published, not hidden. The largest are:
+Gaps that were **not** closed are published, not hidden. The matrix now reads
+**90.7% Yes, 43/43 claims verified, 3 open gaps**. The three remaining gaps are
+all `partial` — implemented and, for the device capabilities, live-verified
+against a reference bridge worker, but not yet exercised against a real target:
 
-* **Parallel execution (opt-in)** — TestForge is sequential by default. Bounded
-  parallel batch replay is shipped (R14): each recording replays on its own
-  worker with an isolated context, the pool width is clamped by the browser
-  budget, and a memory guard holds workers back at the resident-memory ceiling.
-  See the [Playwright gap review](playwright-roadmap-comparison.md).
-* **Visual regression** — there is no baseline store or pixel diff. Applitools and
-  mabl lead; a deterministic Pillow diff is the planned answer.
-* **Self-healing locators** — structured, stable locators exist; scored
-  multi-candidate healing with an audit trail does not.
-* **Full accessibility conformance** — signal-level checks exist (unnamed
-  controls, duplicate ids, missing title); a WCAG rule engine does not.
-* **Network mocking and first-class HTTP steps** — roadmap R06.
-* **Multi-browser engines** — Chromium only today; roadmap R13.
-* **RBAC/SSO** — the single-operator token gate is honest about being exactly that.
+* **Windows desktop automation** — a bounded UIA adapter and an authenticated
+  agent bridge (verified live against a reference worker) exist, but no real
+  Windows agent/desktop has been driven. testRigor leads.
+* **Native mobile and rugged devices** — an Appium hub bridge for Android, iOS
+  and Zebra DataWedge (verified live against a reference worker) and fourteen
+  emulation profiles exist, but no real device has been driven. Katalon, mabl
+  and testRigor lead.
+* **RBAC/SSO** — the single-operator token gate with signed sessions is honest
+  about being exactly that; there is no multi-user RBAC, per-project roles or
+  SSO. Katalon, mabl, testRigor and Applitools lead.
+
+Visual regression, self-healing locators, accessibility checks, network mocking
+and HTTP steps, multi-browser engines and parallel execution were closed in this
+repository and are no longer gaps.
 
 The `/api/market/gaps` endpoint and the **Market position** tab list all of these
 with the leading tools, so the claim "we beat the market" is always scoped to a
