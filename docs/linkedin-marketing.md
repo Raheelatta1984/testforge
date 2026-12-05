@@ -17,7 +17,7 @@ a shorter variant, the exact **Projects** section entry for your profile, a
 TestForge turns test knowledge into executable browser tests: record steps in a remote browser, assert them, replay single or batch runs, and export Playwright-ready projects with evidence.
 
 ▶ Live demo: [DEMO URL]
-🔑 Demo token: `TestForge-Demo-2026-Public-Review-01` (USE DEMO TOKEN on the sign-in screen)
+🔑 Demo token: `TestForge-Demo-2026-Public-Review-01` (USE DEMO TOKEN on the sign-in screen — 10-minute sessions per visitor so everyone gets a turn)
 📦 Code: https://github.com/Raheelatta1984/testforge
 
 What's inside the 19-tab dashboard:

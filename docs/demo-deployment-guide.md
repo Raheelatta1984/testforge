@@ -58,6 +58,29 @@ TestForge-Demo-2026-Public-Review-01
   session is an HttpOnly, SameSite=Strict cookie with CSRF origin checks — the
   demo shows the same security story as production.
 
+### The 10-minute time box
+
+Every visitor gets **10 minutes of access, counted per IP address** (browsers
+cannot see device MAC addresses — the IP is the practical per-visitor
+identifier a server has). The clock starts when the sign-in page loads:
+
+- Inside the window everything works normally.
+- After 10 minutes every API call answers `403 {"demo_expired": true}` and the
+  login page shows **“⏱ Demo time limit reached”** with a countdown of when to
+  come back.
+- A **10-minute cool-down** follows, then the next request opens a fresh
+  10-minute window. Tune both with `TF_DEMO_SESSION_MINUTES` and
+  `TF_DEMO_COOLDOWN_MINUTES` in `render.demo.yaml` (set the cool-down to `720`
+  for a 12-hour lockout after each slot).
+- Windows are held in the worker's memory: a redeploy/restart starts everyone
+  fresh. Behind Render the client address is taken from the rightmost
+  `X-Forwarded-For` entry (set by Render's proxy), so a visitor cannot forge
+  someone else's window. The limit is per worker — the demo runs one instance,
+  which the blueprint already enforces.
+
+Visitors on the same office NAT share one window — that is the trade-off of
+address-based counting and is intentional for a small public demo.
+
 **Rotating the token:** edit the `TF_ACCESS_TOKEN` value in
 `render.demo.yaml`, push (auto-deploy) or redeploy in the dashboard, then
 update `readme.md` and any LinkedIn post that quotes it.
@@ -77,6 +100,9 @@ After the first deploy:
 - [ ] GitHub tab reports publishing **disabled** (no `TF_GITHUB_REPO`) —
       expected and desired for the public instance.
 - [ ] From an unauthenticated browser, `GET /api/projects` returns 401.
+- [ ] Time box: after 10 minutes on the site, an API call returns
+      `403` with `"demo_expired": true` and the login page shows **Demo time
+      limit reached**; after the 10-minute cool-down a refresh works again.
 
 ## 5. Free-tier behaviour to expect
 

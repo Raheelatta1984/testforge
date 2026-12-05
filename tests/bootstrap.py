@@ -21,6 +21,11 @@ def ensure_test_env() -> str:
     os.environ["TF_LIBRARY_PUBLISH"] = "0"
     os.environ["TF_REPORTS_GITHUB"] = "0"
     os.environ["TF_ACCESS_TOKEN"] = ""
+    # Public-demo switches stay OFF unless a test sets them explicitly, so a
+    # developer's shell exporting them cannot change suite behaviour.
+    os.environ["TF_DEMO_MODE"] = ""
+    os.environ["TF_DEMO_SESSION_MINUTES"] = ""
+    os.environ["TF_DEMO_COOLDOWN_MINUTES"] = ""
     os.environ.setdefault("PORT", "8765")
     os.makedirs(os.environ["TF_ARTIFACTS"], exist_ok=True)
     return root

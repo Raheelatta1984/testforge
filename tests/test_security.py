@@ -10,6 +10,7 @@ import base64
 import hashlib
 import os
 import re
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -252,3 +253,80 @@ class DemoModeTests(unittest.TestCase):
             with TestClient(app) as client:
                 payload = client.get('/api/auth/status').json()
                 self.assertNotIn('demo_token', payload)
+
+
+class DemoSessionTests(unittest.TestCase):
+    """The public-demo time box: TF_DEMO_SESSION_MINUTES per visitor address."""
+
+    ENV = {'TF_ACCESS_TOKEN': 'a' * 40, 'TF_DEMO_MODE': '1',
+           'TF_DEMO_SESSION_MINUTES': '10', 'TF_DEMO_COOLDOWN_MINUTES': '10'}
+
+    def setUp(self):
+        access_control._DEMO_WINDOWS.clear()
+        access_control._LOGIN_ATTEMPTS.clear()
+
+    def tearDown(self):
+        access_control._DEMO_WINDOWS.clear()
+        access_control._LOGIN_ATTEMPTS.clear()
+
+    def test_UT_HDR_15_session_starts_on_landing_and_expires_after_the_limit(self):
+        with patch.dict(os.environ, self.ENV):
+            with TestClient(app) as client:
+                status = client.get('/api/auth/status').json()
+                self.assertTrue(status['demo'])
+                self.assertEqual(status['demo_session_minutes'], 10)
+                self.assertFalse(status['demo_expired'])
+                self.assertGreater(status['demo_seconds_left'], 9 * 60)
+                # Inside the window everything works as usual.
+                self.assertEqual(client.post('/api/auth/login', json={'token': 'a' * 40}).status_code, 200)
+                self.assertEqual(client.get('/api/projects').status_code, 200)
+                # Age the visitor's window past ten minutes.
+                state = access_control._DEMO_WINDOWS['testclient']
+                state['start'] = time.time() - 601
+                refused = client.get('/api/projects')
+                self.assertEqual(refused.status_code, 403)
+                body = refused.json()
+                self.assertTrue(body['demo_expired'])
+                self.assertGreater(body['demo_retry_seconds'], 0)
+                self.assertEqual(refused.headers.get('retry-after'), str(body['demo_retry_seconds']))
+                # The sign-in screen is told, so it can show the friendly page.
+                status = client.get('/api/auth/status').json()
+                self.assertTrue(status['demo_expired'])
+                self.assertGreater(status['demo_retry_seconds'], 0)
+                self.assertLessEqual(status['demo_retry_seconds'], body['demo_retry_seconds'])
+                # Login is refused too: no sneaking in behind an expired window.
+                self.assertEqual(client.post('/api/auth/login', json={'token': 'a' * 40}).status_code, 403)
+                # After the cool-down a fresh window opens on the next request.
+                access_control._DEMO_WINDOWS['testclient']['blocked_until'] = time.time() - 1
+                self.assertEqual(client.get('/api/projects').status_code, 200)
+                status = client.get('/api/auth/status').json()
+                self.assertFalse(status['demo_expired'])
+
+    def test_UT_HDR_16_windows_are_per_address_and_off_outside_demo_mode(self):
+        with patch.dict(os.environ, self.ENV):
+            with TestClient(app) as client:
+                self.assertEqual(client.post('/api/auth/login', json={'token': 'a' * 40}).status_code, 200)
+                # This visitor's own window, opened on the sign-in page load.
+                client.get('/api/auth/status')
+                # A different visitor address keeps its own fresh window.
+                client.get('/api/auth/status', headers={'X-Forwarded-For': '203.0.113.7'})
+                self.assertIn('203.0.113.7', access_control._DEMO_WINDOWS)
+                access_control._DEMO_WINDOWS['testclient']['start'] = time.time() - 601
+                other = client.get('/api/projects', headers={'X-Forwarded-For': '203.0.113.8'})
+                self.assertEqual(other.status_code, 200)
+        # Production (TF_DEMO_MODE off) is never time-boxed, however old.
+        with patch.dict(os.environ, {'TF_ACCESS_TOKEN': 'a' * 40, 'TF_DEMO_MODE': '',
+                                     'TF_DEMO_SESSION_MINUTES': '10'}):
+            with TestClient(app) as client:
+                client.post('/api/auth/login', json={'token': 'a' * 40})
+                self.assertEqual(client.get('/api/projects').status_code, 200)
+                self.assertEqual(access_control.demo_session_state('anyone'), (True, 0, 0))
+
+    def test_UT_HDR_17_client_ip_prefers_the_rightmost_forwarded_entry(self):
+        # The trusted edge proxy appends the real address last; a client-supplied
+        # value sits to its left and must not be what the limit counts.
+        scope = {'headers': [(b'x-forwarded-for', b'10.0.0.1, 203.0.113.9')],
+                 'client': ('127.0.0.1', 1)}
+        self.assertEqual(access_control._client_ip(scope), '203.0.113.9')
+        self.assertEqual(access_control._client_ip({'headers': [], 'client': ('127.0.0.1', 1)}),
+                         '127.0.0.1')

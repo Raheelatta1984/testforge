@@ -52,6 +52,18 @@ projects:
       # private instance - a production deployment must never do this.
       - key: TF_DEMO_MODE
         value: "1"
+      # --- 10-minute time box per visitor ------------------------------------
+      # Each visitor (counted per IP address - browsers cannot see device MAC
+      # addresses) gets 10 minutes of access from the moment the sign-in page
+      # loads, then a 10-minute cool-down before a fresh window opens. When the
+      # limit is reached the API answers 403 demo_expired and the login page
+      # shows "Demo time limit reached". Windows live in memory: a redeploy or
+      # restart clears them. Raise TF_DEMO_COOLDOWN_MINUTES (e.g. 720) for a
+      # longer lockout after each 10-minute slot.
+      - key: TF_DEMO_SESSION_MINUTES
+        value: "10"
+      - key: TF_DEMO_COOLDOWN_MINUTES
+        value: "10"
       # --- deliberately NOT set on the demo --------------------------------
       # ANTHROPIC_API_KEY: the app runs its built-in DEMO_MODE - no paid AI
       #   calls, import onboarding stays offline and deterministic.

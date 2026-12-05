@@ -757,6 +757,11 @@ function AccessBoundary() {
   const check=()=>API.get('/api/auth/status').then(setStatus).catch(err=>setError(err.message));
   useEffect(()=>{check();},[]);
   const login=async()=>{setBusy(true);setError('');try{await API.post('/api/auth/login',{token});setToken('');await check();}catch(err){setError(err.message);}finally{setBusy(false);}};
+  if(status?.demo_expired) return e('div',{className:'max-w-md mx-auto p-6 space-y-4'},
+    e('h1',{className:'text-xl font-bold'},'⏱ Demo time limit reached'),
+    e('p',{className:'text-sm'}, `This public demo allows ${status.demo_session_minutes || 10} minutes per visitor so everyone gets a turn. Your time is up` + (status.demo_retry_seconds ? ` — please try again in ${Math.max(1, Math.ceil(status.demo_retry_seconds/60))} minute(s).` : '.')),
+    e('p',{className:'text-xs text-slate-400'},'Sessions are counted per visitor (IP address) — browsers do not expose device MAC addresses.'),
+    e('button',{onClick:check,className:'bg-indigo-600 px-4 py-2 rounded'},'TRY AGAIN'));
   if(status?.authenticated) return e(App,{access:status});
   return e('div',{className:'max-w-md mx-auto p-6 space-y-4'},
     e('h1',{className:'text-xl font-bold'},'TestForge access'),
