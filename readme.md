@@ -10,6 +10,10 @@ recruiters, QA peers):
 - **Demo account (shared, public by design):**
   `TestForge-Demo-2026-Public-Review-01` — the sign-in screen prints it and
   offers **USE DEMO TOKEN** (`TF_DEMO_MODE=1`).
+- **10-minute time box per visitor:** each IP address gets 10 minutes of demo
+  access, then a 10-minute cool-down (`TF_DEMO_SESSION_MINUTES` /
+  `TF_DEMO_COOLDOWN_MINUTES`; browsers cannot see MAC addresses, so the limit
+  is counted per address).
 - **Deploy / rotate / verify:** [`docs/demo-deployment-guide.md`](docs/demo-deployment-guide.md).
 - **LinkedIn launch kit (post, profile project, recruiter DM):**
   [`docs/linkedin-marketing.md`](docs/linkedin-marketing.md).

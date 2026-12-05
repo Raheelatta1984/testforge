@@ -14,10 +14,20 @@ Domain, so nothing on a sibling path or subdomain can set or shadow it. Because 
 cookie alone would hand cross-site POSTs an authenticated request, the gate also
 checks Origin (falling back to Referer and Sec-Fetch-Site) on unsafe methods, and
 logout revokes the value server-side instead of only expiring it in one browser.
+
+A public demo can additionally be time-boxed per visitor: with TF_DEMO_MODE on
+and TF_DEMO_SESSION_MINUTES set (render.demo.yaml sets 10), each client address
+gets that many minutes of API access, then a cooldown of TF_DEMO_COOLDOWN_MINUTES
+(same length by default) before a fresh window starts. Web pages cannot observe
+device MAC addresses, so the client address is the rightmost X-Forwarded-For
+entry (appended by the trusted edge proxy, e.g. Render) or the direct peer when
+there is no proxy. The windows live in this worker's memory: a restart or
+redeploy clears them, and the limit is per worker - single instance only.
 """
 import hashlib
 import hmac
 import json
+import math
 import os
 from http.cookies import SimpleCookie, CookieError
 import secrets
@@ -88,6 +98,87 @@ def demo_mode():
     not a secret, and login attempts against it are still rate limited.
     """
     return os.environ.get("TF_DEMO_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _positive_minutes(name):
+    try:
+        value = float(os.environ.get(name, "") or 0)
+    except ValueError:
+        return 0
+    return value if value > 0 else 0
+
+
+def demo_session_minutes():
+    """Minutes of demo access per visitor; 0 means no time box (production)."""
+    if not demo_mode():
+        return 0
+    return _positive_minutes("TF_DEMO_SESSION_MINUTES")
+
+
+def demo_cooldown_minutes():
+    """Cool-down before a used-up visitor gets a fresh window.
+
+    Defaults to the session length when unset: 10 minutes on, 10 minutes off.
+    """
+    minutes = demo_session_minutes()
+    if not minutes:
+        return 0
+    return _positive_minutes("TF_DEMO_COOLDOWN_MINUTES") or minutes
+
+
+# Per-visitor demo windows: client address -> {"start": epoch, "blocked_until": epoch}.
+# In memory on purpose (public demo, one worker); a restart starts everyone fresh.
+_DEMO_WINDOWS = {}
+_DEMO_WINDOWS_MAX = 10_000
+
+
+def _client_ip(scope):
+    """The visitor's address: rightmost X-Forwarded-For, else the direct peer.
+
+    The edge proxy (Render) overwrites or appends the address it observed, so
+    the rightmost entry cannot be forged by a client that sends its own header;
+    a direct connection has no X-Forwarded-For and falls back to the peer.
+    """
+    headers = dict(scope.get("headers", []))
+    forwarded = headers.get(b"x-forwarded-for", b"").decode("latin-1")
+    if forwarded:
+        candidate = forwarded.split(",")[-1].strip()
+        if candidate:
+            return candidate
+    client = scope.get("client") or ()
+    return client[0] if client else "unknown"
+
+
+def demo_session_state(ip):
+    """(allowed, retry_after_seconds, seconds_remaining) for one visitor.
+
+    The window opens on the visitor's first API contact and runs for
+    TF_DEMO_SESSION_MINUTES; once used up the visitor is refused for
+    TF_DEMO_COOLDOWN_MINUTES, then a new window starts on the next request.
+    """
+    minutes = demo_session_minutes()
+    if not minutes:
+        return True, 0, 0
+    now = time.time()
+    state = _DEMO_WINDOWS.get(ip)
+    if state is None:
+        if len(_DEMO_WINDOWS) >= _DEMO_WINDOWS_MAX:
+            # Bound attacker-controlled address cardinality: drop the oldest.
+            oldest = min(_DEMO_WINDOWS, key=lambda key: _DEMO_WINDOWS[key]["start"])
+            _DEMO_WINDOWS.pop(oldest, None)
+        state = {"start": now, "blocked_until": 0.0}
+        _DEMO_WINDOWS[ip] = state
+    if state["blocked_until"] > now:
+        return False, int(math.ceil(state["blocked_until"] - now)), 0
+    if state["blocked_until"]:
+        # The cool-down finished: the next window starts now.
+        state["start"] = now
+        state["blocked_until"] = 0.0
+    elapsed = now - state["start"]
+    if elapsed >= minutes * 60:
+        state["blocked_until"] = now + demo_cooldown_minutes() * 60
+        return False, int(math.ceil(demo_cooldown_minutes() * 60)), 0
+    return True, 0, int(minutes * 60 - elapsed)
 
 
 def api_docs_enabled():
@@ -249,6 +340,23 @@ class AccessGate:
             if not public and _csrf_guard(scope):
                 await JSONResponse({"detail": "Cross-site request rejected"}, status_code=403)(scope, receive, send)
                 return
+            # Public-demo time box (TF_DEMO_MODE + TF_DEMO_SESSION_MINUTES):
+            # every visitor gets N minutes per address, then a cool-down.
+            # /api/auth/status reports the state so the sign-in screen can show
+            # a friendly message; /api/health stays free for monitors.
+            if demo_session_minutes() and path not in {"/api/auth/status", "/api/health"}:
+                allowed_now, retry_after, _remaining = demo_session_state(_client_ip(scope))
+                if not allowed_now:
+                    if scope["type"] == "websocket":
+                        await send({"type": "websocket.close", "code": 1008})
+                    else:
+                        await JSONResponse(
+                            {"detail": "Demo time limit reached; try again later",
+                             "demo_expired": True,
+                             "demo_retry_seconds": retry_after},
+                            status_code=403,
+                            headers={"Retry-After": str(retry_after)})(scope, receive, send)
+                    return
             if scope["type"] == "websocket" and token():
                 # Browser websocket cookies must not authorize a cross-origin page.
                 if cross_site_request(scope):
@@ -268,6 +376,17 @@ def status(request: Request):
         # token exists to publish.
         payload["demo"] = True
         payload["demo_token"] = token()
+        minutes = demo_session_minutes()
+        if minutes:
+            # Touching the window here means the clock starts when the
+            # sign-in page loads, i.e. when the visitor opens the URL.
+            allowed_now, retry_after, remaining = demo_session_state(_client_ip(request.scope))
+            payload["demo_session_minutes"] = minutes
+            payload["demo_expired"] = not allowed_now
+            if allowed_now:
+                payload["demo_seconds_left"] = remaining
+            else:
+                payload["demo_retry_seconds"] = retry_after
     return payload
 
 
