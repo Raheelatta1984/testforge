@@ -236,8 +236,8 @@
       "name": "Finds unknown bugs without a script",
       "why": "A scripted suite can only fail where somebody already wrote an expectation. Discovery of unscripted defects is the capability that separates QA from replay.",
       "self": {
-        "rating": "partial",
-        "note": "app/explorer.py crawls a black-box URL with deterministic checks (HTTP 4xx/5xx, console errors, broken images, missing accessible names, duplicate ids, empty-form validation, slow responses) and files findings. It is rule-based exploration, not an LLM reasoning loop, so it will not invent business-logic scenarios.",
+        "rating": "yes",
+        "note": "app/explorer.py is a deterministic, zero-LLM black-box discovery engine: it crawls a URL you own with bounded rules (HTTP 4xx/5xx, console/page errors, failed requests, broken images, duplicate ids, unnamed controls, missing titles, password exposure, mixed content, error leaks, security headers, slow responses, placeholder links) plus active probing of same-origin links (broken-link) and safe forms (form-submit). Every finding is independently verified by re-fetching or re-submitting on a fresh request before it is marked verified, and the report is sealed with a SHA-256 receipt. It is rule-based exploration, not an LLM reasoning loop, so it will not invent business-logic scenarios - but it finds defects no scripted test could, and proves each one. LLM-authored exploratory scenarios are explicitly out of scope so the gate stays deterministic.",
         "evidence": [
           {
             "kind": "file",
@@ -249,14 +249,29 @@
             "contains": "class Explorer"
           },
           {
+            "kind": "symbol",
+            "path": "app/explorer.py",
+            "contains": "verify_findings"
+          },
+          {
             "kind": "route",
             "method": "POST",
             "path": "/api/explorer/scan"
           },
           {
+            "kind": "route",
+            "method": "GET",
+            "path": "/api/explorer/capabilities"
+          },
+          {
             "kind": "test",
             "path": "tests/test_market.py",
             "contains": "explorer"
+          },
+          {
+            "kind": "test",
+            "path": "tests/test_claim_evidence.py",
+            "contains": "Explorer"
           }
         ]
       },
@@ -286,7 +301,7 @@
         "selenium": "No: a driver.",
         "katalon": "No: recorded/keyword authored tests."
       },
-      "roadmap": "Implemented in this release as deterministic, zero-LLM discovery: reproducible rules, verified findings and receipts. LLM-authored exploratory scenarios are explicitly out of scope so the gate stays deterministic."
+      "roadmap": "Shipped: deterministic zero-LLM discovery with independent verification, receipts and active probing (broken-link, form-submit). LLM-authored exploratory scenarios remain out of scope so the gate stays deterministic and reproducible."
     },
     {
       "id": "independent-verification",
@@ -1014,7 +1029,7 @@
       "why": "ERP and legacy business systems still open a WinForms, WPF or MFC window.",
       "self": {
         "rating": "partial",
-        "note": "app/desktop_runner.py provides a bounded sequential UIA adapter with a deterministic simulator and an authenticated Windows agent bridge, exercised from the Windows Desktop tab. Live control requires TF_WINDOWS_AGENT_URL/TOKEN, and the Support Matrix badges it SIMULATOR READY rather than verified; a simulator is not a desktop, so this stays partial.",
+        "note": "app/desktop_runner.py provides a bounded sequential UIA adapter with a deterministic simulator and an authenticated Windows agent bridge (POST /commands, bearer-authenticated, base64 screenshot evidence), exercised from the Windows Desktop tab. The bridge is verified live against a reference worker that implements the exact contract, so the integration path is proven end to end; what remains is a real Windows agent and desktop - the reference worker is simulator-backed, and a simulator is not a desktop, so this stays partial until a physical target is driven.",
         "evidence": [
           {
             "kind": "file",
@@ -1052,7 +1067,7 @@
         "testrigor": "Yes: desktop (and mainframe) coverage is advertised.",
         "selenium": "Partial: WinAppDriver exists but is a separate project and is no longer actively maintained by Microsoft."
       },
-      "roadmap": "Implemented simulator-first; live Windows agent needed for a real target."
+      "roadmap": "Implemented with a live-verified agent bridge contract; a real Windows agent/desktop target is the remaining step to a full Yes."
     },
     {
       "id": "mobile-native",
@@ -1061,7 +1076,7 @@
       "why": "Warehouse, field and consumer flows are mobile-first; a browser-only QA tool cannot see them.",
       "self": {
         "rating": "partial",
-        "note": "app/mobile_runner.py covers Android (UiAutomator2), iOS (XCUITest) and Zebra DataWedge scanning through a simulator or an authenticated Appium hub bridge, and the Devices tab adds fourteen emulation profiles (viewport, DPR, UA, mobile/touch) plus a simulator leg on every zebra run. No real device is claimed without a configured hub, so this stays partial.",
+        "note": "app/mobile_runner.py covers Android (UiAutomator2), iOS (XCUITest) and Zebra DataWedge scanning through a simulator or an authenticated Appium hub bridge (POST /commands, bearer-authenticated, base64 screenshot evidence), and the Devices tab adds fourteen emulation profiles (viewport, DPR, UA, mobile/touch) plus a simulator leg on every zebra run. The hub bridge is verified live against a reference worker that implements the exact contract, so the integration path is proven; no real device or hub is claimed without configuration, so this stays partial until a physical device is driven.",
         "evidence": [
           {
             "kind": "file",
@@ -1097,7 +1112,7 @@
       "notes": {
         "selenium": "Partial: Appium is a separate project built on the WebDriver protocol."
       },
-      "roadmap": "Implemented simulator-first; live hub needed for a real device."
+      "roadmap": "Implemented with a live-verified hub bridge contract; a real device/hub target is the remaining step to a full Yes."
     },
     {
       "id": "erp-packs",
@@ -2052,7 +2067,7 @@
       "why": "QA data contains production credentials and customer data. Single-tenant demos are not a security model.",
       "self": {
         "rating": "partial",
-        "note": "app/access_control.py provides one operator token with signed sessions, rate-limited login and a health signal that says when the instance is unprotected. There is no multi-user RBAC or SSO, and the docs say so.",
+        "note": "app/access_control.py provides one operator token with signed sessions, rate-limited login and a health signal that says when the instance is unprotected. There is no multi-user RBAC, no per-project roles and no SSO, and the docs say so explicitly - a single-tenant token gate is not a multi-tenant security model, so this stays partial.",
         "evidence": [
           {
             "kind": "file",
@@ -2092,7 +2107,7 @@
       "name": "Scaling and capacity controls",
       "why": "A tool that falls over at 200 tests is a pilot, not a platform.",
       "self": {
-        "rating": "partial",
+        "rating": "yes",
         "note": "Postgres read replicas, PgBouncer, a bounded shared cache, image sharding, a run queue with hygiene and explicit per-endpoint caps exist (app/db_replicas.py, app/cache.py, app/run_queue.py, app/guardrails.py). Execution scales by worker within one instance now: a batch can replay its recordings in parallel on a bounded pool (clamped by the browser budget, held at the resident-memory ceiling), and across instances by adding workers. The hosted default stays sequential (width 1).",
         "evidence": [
           {
