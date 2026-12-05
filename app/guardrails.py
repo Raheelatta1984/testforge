@@ -79,6 +79,19 @@ def _flag(name: str, default: bool) -> bool:
 BATCH_SHARE_SESSION = _flag("TF_BATCH_SHARE_SESSION", True)
 # One escalated retry for a timeout or a network error, never for a missing selector.
 BATCH_RETRY_TRANSIENT = _flag("TF_BATCH_RETRY_TRANSIENT", False)
+# Replay each recording of a batch on its own worker with an isolated context
+# (parallel batch replay). Off by default; the pool width is clamped by the
+# browser budget and the memory guard holds workers back at the RSS ceiling.
+BATCH_PARALLEL = _flag("TF_BATCH_PARALLEL", False)
+
+# --- CAPTCHA solver --------------------------------------------------------
+# Which solver backend answers challenges by default. "heuristic" is offline
+# and deterministic; "ocr"/"recaptcha"/"hcaptcha" need configuration.
+CAPTCHA_DEFAULT_BACKEND = os.environ.get("TF_CAPTCHA_BACKEND", "heuristic")
+# Input bounds for the solver endpoint: a challenge is small, an image is capped
+# like the evidence screenshot cap so it cannot be used to shovel large payloads.
+CAPTCHA_MAX_TEXT_CHARS = _int("TF_CAPTCHA_MAX_TEXT_CHARS", 200)
+CAPTCHA_MAX_IMAGE_BYTES = _int("TF_CAPTCHA_MAX_IMAGE_BYTES", 512 * 1024)
 
 # --- Local log reader -------------------------------------------------------
 # Used only when a deployment has no git checkout to read committed logs from.

@@ -140,6 +140,8 @@ def explorer_capabilities():
              "what": "An uncaught JavaScript exception escapes during load (browser mode)."},
             {"id": "network-failure", "category": "availability", "severity": "high",
              "what": "A requested resource fails to load (browser mode)."},
+            {"id": "broken-link", "category": "availability", "severity": "high",
+             "what": "An in-page navigation target answers 4xx or 5xx when it is verified."},
             {"id": "broken-image", "category": "content", "severity": "low",
              "what": "An image answers an error status or fails to load."},
             {"id": "duplicate-id", "category": "frontend", "severity": "low",
@@ -160,6 +162,9 @@ def explorer_capabilities():
              "what": "The page took longer than the slow threshold to answer."},
             {"id": "placeholder-link", "category": "content", "severity": "info",
              "what": "A link points at '#' or javascript:void(0)."},
+            {"id": "form-submit", "category": "availability", "severity": "critical/high",
+             "what": "A bounded, safe form submission (empty payload) answers 4xx or 5xx, so server-side "
+                     "validation and error handling are discovered rather than only rendered."},
         ],
         "deterministic": True,
         "model_required": False,
@@ -169,6 +174,8 @@ def explorer_capabilities():
             "Destructive paths (logout, delete, pay, unsubscribe, reset) are never followed.",
             "Loopback and private addresses are refused unless TF_EXPLORER_ALLOW_PRIVATE=1.",
             "Bounded pages, depth, time budget and bytes; one scan at a time per process.",
+            "Active probing is bounded: a few in-page links are verified and a few forms are submitted "
+            "with safe, empty payloads; destructive and off-origin targets are never submitted.",
         ],
         "modes": {"http": "standard library, static HTML analysis (default)",
                   "browser": "rendered DOM, console and network signals (TF_EXPLORER_BROWSER=1)"},

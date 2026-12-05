@@ -1784,8 +1784,10 @@ async def start_batch(body: dict | None = None):
     Body: ``recording_ids`` (list) or ``project_id`` or ``all`` to select what to
     replay, plus ``name``, ``display_window``, ``screenshots``
     (``none``/``failure``/``changes``/``all``), ``share_session``,
-    ``retry_transient``. One browser serves the whole batch, so a second batch is
-    refused while one is executing rather than queued behind it.
+    ``retry_transient``, and ``parallel`` (replay each recording on its own
+    worker with an isolated context). One browser serves a sequential batch, so
+    a second batch is refused while one is executing rather than queued behind
+    it.
     """
     if execute_batch_task is None:
         raise HTTPException(status_code=503, detail=f"Batch executor is unavailable: {BATCH_ERROR}")
@@ -1875,6 +1877,8 @@ async def start_batch(body: dict | None = None):
                      if body.get("share_session") is None else bool(body.get("share_session")))
     retry_transient = (guardrails.BATCH_RETRY_TRANSIENT
                        if body.get("retry_transient") is None else bool(body.get("retry_transient")))
+    parallel = (guardrails.BATCH_PARALLEL
+                if body.get("parallel") is None else bool(body.get("parallel")))
     name = body.get("name")
     name = str(name).strip()[:200] if isinstance(name, str) and name.strip() else None
 
@@ -1885,7 +1889,7 @@ async def start_batch(body: dict | None = None):
             batch = Batch(name=name, status="queued", total=len(plan),
                           options={"screenshots": screenshots, "share_session": share_session,
                                    "retry_transient": retry_transient, "display_window": display_window,
-                                   "execution_speed": execution_speed,
+                                   "execution_speed": execution_speed, "parallel": parallel,
                                    "selected": len(selected), "unknown": unknown[:20], "scenario": scenario_meta, "ordered": bool(scenario_meta)})
             db.add(batch)
             db.commit()
@@ -1923,6 +1927,7 @@ async def start_batch(body: dict | None = None):
                     display_window=display_window, viewer_count=viewer_count,
                     screenshots=screenshots, share_session=share_session,
                     retry_transient=retry_transient, execution_speed=execution_speed,
+                    parallel=parallel,
                 )
             except Exception as exc:
                 from datetime import datetime
@@ -1948,7 +1953,8 @@ async def start_batch(body: dict | None = None):
             run_queue.register(run_id, handle)
         await broadcast_run(stream_key, {
             "type": "batch", "batch_id": batch_id, "status": "queued", "total": len(plan),
-            "message": f"Batch queued: {len(plan)} recording(s) through one browser",
+            "message": (f"Batch queued: {len(plan)} recording(s) on "
+                        f"{'parallel workers' if parallel else 'one browser'}"),
         })
         return {
             "batch_id": batch_id,
@@ -2789,6 +2795,8 @@ app.include_router(market_router)
 # zero-LLM black-box discovery and JUnit/JSON CI results.
 from app.intel_routes import router as intel_router
 app.include_router(intel_router)
+from app.captcha_routes import router as captcha_router
+app.include_router(captcha_router)
 # Visual baselines: deterministic, bounded pixel diff against a promoted
 # baseline. Compares the step evidence a run already captured; starts nothing.
 from app.visual_routes import router as visual_router

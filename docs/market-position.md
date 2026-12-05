@@ -103,11 +103,15 @@ repository, without a model and without a paid service**, were implemented:
 | Blast radius / impact map (TestAtlas) | Library dependency graph (project → recording → URL/steps/locators) with IDF-weighted change mapping, reasons for every selection and a ready batch payload | `app/impact_map.py`, `GET /api/impact/map`, `POST /api/impact/analyse` |
 | Machine-readable CI results | JUnit XML and a JSON summary for a run or a batch, with cancelled/queued runs reported as skipped rather than passing | `app/ci_results.py`, `GET /api/runs/{id}/junit.xml`, `GET /api/runs/batch/{id}/junit.xml`, `.../results.json` |
 | MCP tools beyond test execution | Five extra read-only MCP tools: `market_position`, `market_gaps`, `resolve_step`, `step_search`, `impact_analysis` | `app/qa_agents/mcp_server.py` |
+| CAPTCHA handling for recorded flows (testRigor) | A first-class pluggable **CAPTCHA solver** (not a bypass): deterministic offline heuristic backend, configurable OCR adapter, and reCAPTCHA/hCaptcha adapters behind one interface; bounded, redacted API | `app/captcha.py`, `POST /api/captcha/analyze`, `GET /api/captcha/overview` |
 
 Gaps that were **not** closed are published, not hidden. The largest are:
 
-* **Parallel execution** — TestForge is sequential on purpose. Bounded workers are
-  roadmap R14 in the [Playwright gap review](playwright-roadmap-comparison.md).
+* **Parallel execution (opt-in)** — TestForge is sequential by default. Bounded
+  parallel batch replay is shipped (R14): each recording replays on its own
+  worker with an isolated context, the pool width is clamped by the browser
+  budget, and a memory guard holds workers back at the resident-memory ceiling.
+  See the [Playwright gap review](playwright-roadmap-comparison.md).
 * **Visual regression** — there is no baseline store or pixel diff. Applitools and
   mabl lead; a deterministic Pillow diff is the planned answer.
 * **Self-healing locators** — structured, stable locators exist; scored

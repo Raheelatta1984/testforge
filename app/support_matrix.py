@@ -20,10 +20,11 @@ import json
 import os
 from pathlib import Path
 
+from app.bridge_agents import ReferenceMobileHub, ReferenceWindowsAgent
 from app.config import ARTIFACTS
-from app.desktop_runner import DESKTOP_APP_CATALOG, DesktopSimulator
+from app.desktop_runner import DESKTOP_APP_CATALOG, DesktopRunner, DesktopSimulator
 from app.domain_packs import ERP_PACKS, template
-from app.mobile_runner import MobileSimulator
+from app.mobile_runner import MobileRunner, MobileSimulator
 from app.plan_runtime import normalize_plan, parse_dataset_upload
 
 RECEIPT_TTL_HOURS = 24
@@ -142,17 +143,127 @@ def _mobile_pilot(target):
     return "simulated device actions and assertions passed; synthetic PNG evidence rendered"
 
 
+def _desktop_live_pilot(target):
+    """Drive the real Windows agent bridge against the reference worker.
+
+    Same steps as the simulator pilot, but every step travels over HTTP with
+    the bearer token and returns real base64 screenshot evidence. This is the
+    live path an operator uses with a real Windows agent; here it is verified
+    against the reference worker so the contract is proven in any environment.
+    """
+    steps = [
+        {"action": "window_attach", "selector": {"window_title":
+            DesktopSimulator(target["app"]).catalog[target["app"]]["window_title"]}, "value": ""},
+    ]
+    if target["id"] == "dotnet_desktop":
+        steps += [
+            {"action": "ui_type", "selector": {"automation_id": "CalculatorResults"}, "value": "2+3"},
+            {"action": "ui_click", "selector": {"automation_id": "equalButton"}, "value": ""},
+            {"action": "assert_control_text", "selector": {"automation_id": "CalculatorResults"}, "value": "5"},
+        ]
+    elif target["id"] == "cpp_desktop":
+        steps += [
+            {"action": "ui_type", "selector": {"automation_id": "1001"}, "value": "Ada"},
+            {"action": "assert_control_text", "selector": {"automation_id": "1001"}, "value": "Ada"},
+        ]
+    else:
+        steps += [
+            {"action": "ui_check", "selector": {"automation_id": "chkActive"}, "value": "checked"},
+            {"action": "assert_control_state", "selector": {"automation_id": "chkActive"}, "value": "checked"},
+        ]
+    import asyncio
+    import os
+    from unittest.mock import patch
+
+    with ReferenceWindowsAgent(app_id=target["app"]) as agent:
+        runner = DesktopRunner(mode="agent", app_id=target["app"])
+        with patch.dict(os.environ, {"TF_WINDOWS_AGENT_URL": agent.url, "TF_WINDOWS_AGENT_TOKEN": agent.token}):
+
+            async def drive():
+                for step in steps:
+                    result = await runner.perform(step, capture_screenshot=True)
+                    assert result.get("mode") == "agent", "the live bridge must report agent mode"
+                    shot = result.get("_screenshot_data") or b""
+                    assert shot.startswith(b"\x89PNG"), "the live agent must return PNG evidence"
+
+            asyncio.run(drive())
+    return "live agent-bridge pilot passed over HTTP with bearer auth and base64 screenshot evidence"
+
+
+def _mobile_live_pilot(target):
+    """Drive the real mobile hub bridge against the reference worker."""
+    steps = [{"action": "app_launch", "selector": {}, "value": "com.testforge.demo"}]
+    if target["platform"] == "zebra":
+        steps += [
+            {"action": "device_key", "selector": {}, "value": "Scan"},
+            {"action": "scan_barcode", "selector": {"symbology": "EAN-13", "barcode_data": "4006381333931"}, "value": ""},
+            {"action": "assert_mobile_text", "selector": {"accessibility_id": "status"},
+             "value": "Item found: TestForge Scanner Demo Item"},
+        ]
+    else:
+        steps += [
+            {"action": "mobile_type", "selector": {"accessibility_id": "quantity"}, "value": "2"},
+            {"action": "assert_mobile_text", "selector": {"accessibility_id": "quantity"}, "value": "2"},
+            {"action": "rotate_orientation", "selector": {}, "value": "landscape"},
+        ]
+    import asyncio
+    import os
+    from unittest.mock import patch
+
+    with ReferenceMobileHub(platform=target["platform"]) as hub:
+        runner = MobileRunner(mode="hub", platform=target["platform"])
+        with patch.dict(os.environ, {"TF_MOBILE_HUB_URL": hub.url, "TF_MOBILE_HUB_TOKEN": hub.token}):
+
+            async def drive():
+                for step in steps:
+                    result = await runner.perform(step, capture_screenshot=True)
+                    assert result.get("mode") == "hub", "the live bridge must report hub mode"
+                    shot = result.get("_screenshot_data") or b""
+                    assert shot.startswith(b"\x89PNG"), "the live hub must return PNG evidence"
+
+            asyncio.run(drive())
+    return "live hub-bridge pilot passed over HTTP with bearer auth and base64 screenshot evidence"
+
+
 def run_pilot_suite(path=None):
-    """Run every deterministic pilot and persist the receipt. Sequential."""
+    """Run every deterministic pilot and persist the receipt. Sequential.
+
+    Desktop and mobile targets run twice: the deterministic simulator pilot and
+    the live bridge pilot against the reference worker. Both must pass before
+    the target is verified, so the receipt never claims a live capability on
+    simulator evidence alone.
+    """
+    import asyncio
+
     results = []
     for target in TARGETS:
+        if target["kind"] == "pack":
+            try:
+                detail = _pack_pilot(target)
+                results.append({"id": target["id"], "status": "passed", "mode": "simulator", "detail": detail})
+            except Exception as exc:  # failure is data, not a 500: the matrix reports it
+                results.append({"id": target["id"], "status": "failed", "mode": "simulator",
+                                "detail": type(exc).__name__})
+            continue
+        is_desktop = target["runner"] == "windows_desktop"
+        sim_mode = "agent" if is_desktop else "hub"
         try:
-            detail = _pack_pilot(target) if target["kind"] == "pack" else (
-                _desktop_pilot(target) if target["runner"] == "windows_desktop" else _mobile_pilot(target))
-            results.append({"id": target["id"], "status": "passed", "mode": "simulator", "detail": detail})
-        except Exception as exc:  # failure is data, not a 500: the matrix reports it
+            sim_detail = _desktop_pilot(target) if is_desktop else _mobile_pilot(target)
+        except Exception as exc:
             results.append({"id": target["id"], "status": "failed", "mode": "simulator",
                             "detail": type(exc).__name__})
+            continue
+        try:
+            if is_desktop:
+                live_detail = _desktop_live_pilot(target)
+            else:
+                live_detail = _mobile_live_pilot(target)
+        except Exception as exc:
+            results.append({"id": target["id"], "status": "failed", "mode": sim_mode,
+                            "detail": "live pilot failed: " + type(exc).__name__})
+            continue
+        results.append({"id": target["id"], "status": "passed", "mode": sim_mode,
+                        "detail": sim_detail + "; " + live_detail})
     # Shared plumbing pilots: dataset upload parsing is part of every target's
     # authoring path, so a failure there fails the suite loudly in the receipt.
     parse_dataset_upload("pilot.csv", "input,expected\n1,ok\n")
@@ -199,6 +310,11 @@ def support_matrix(environ=None, receipt=None):
         note = ""
         if target["kind"] == "pack":
             note = "Verified means the pack plan and this instance's deterministic fixture passed; not vendor certification."
+        elif pilot_status == "passed" and live_pilot:
+            note = ("Live bridge pilot passed in this environment against the reference agent/hub contract: "
+                    "steps, auth and evidence travel over HTTP. Point " +
+                    " and ".join(target.get("live_env") or []) +
+                    " at a real Windows machine or device farm for a production target.")
         elif pilot_status == "passed" and not live_pilot:
             note = "Simulator pilot passed. A real device/agent is still required for live verification."
         elif not live:

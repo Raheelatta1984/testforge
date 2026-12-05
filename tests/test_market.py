@@ -63,7 +63,7 @@ class MarketMatrixTests(unittest.TestCase):
     def test_the_matrix_is_structurally_valid_and_complete(self):
         problems = market_intel.validate()
         self.assertEqual(problems, [], problems)
-        self.assertEqual(len(self.full["capabilities"]), 42)
+        self.assertEqual(len(self.full["capabilities"]), 43)
         self.assertGreaterEqual(len(self.full["tools"]), 10)
         self.assertTrue(any(tool.get("self") for tool in self.full["tools"]))
         # Every capability carries a rating for every competitor, with no blanks.

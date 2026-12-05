@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import Request, build_opener
 
 from app.qa_agents.common import clip, scrub
@@ -53,6 +53,13 @@ MAX_FINDINGS = 200
 DEFAULT_TIMEOUT = 8.0
 SLOW_PAGE_MS = 3000
 MAX_BODY = 400_000
+# Active probing (bounded, deterministic): at most this many form submissions
+# per scan, each with its own short timeout. Forms are the one place a
+# black-box crawl can trigger server-side behaviour without ever touching a
+# destructive path.
+FORM_PROBE_MAX = 4
+FORM_PROBE_TIMEOUT = 5.0
+FORM_PROBE_REDIRECTS = 2
 
 DESTRUCTIVE = re.compile(
     r"/(log[-_]?out|sign[-_]?out|delete|remove|destroy|reset|unsubscribe|cancel|"
@@ -97,6 +104,10 @@ class Page:
     interactive: list = field(default_factory=list)
     title: str = ""
     mode: str = "http"
+    # Links the HTTP fetcher actually verified (status per URL). Empty in
+    # browser mode, where failed navigations are already reported as
+    # failed_requests; the check below is additive, never a replacement.
+    checked_links: list = field(default_factory=list)
     # Computed-style contrast samples collected in-page by PlaywrightFetcher:
     # [{tag, selector, fg, bg, size_px, bold}]. Empty in HTTP mode, where the
     # contrast rule falls back to inline styles or reports not-checked.
@@ -387,7 +398,48 @@ class HttpFetcher:
             # Verify a bounded number of images: a 404 image is a real, cheap
             # finding and the default (browserless) mode should not miss it.
             self._check_images(page, final_url)
+            # Verify a bounded number of in-page links: a navigation target that
+            # answers 4xx/5xx is exactly the kind of defect a crawl-only pass
+            # would otherwise never see.
+            self._check_links(page, final_url)
         return page
+
+    def _check_links(self, page: Page, base: str) -> None:
+        """HEAD the first few same-origin links and record their status.
+
+        Bounded (6 links, 4s timeout, HEAD only) so a link-rich page cannot turn
+        a crawl into a load test. Cross-origin, asset and destructive targets
+        are skipped for the same reason assets are.
+        """
+        budget = 6
+        seen: set[str] = set()
+        for link in page.links:
+            if budget <= 0:
+                break
+            source = str(link or "")
+            if not source.startswith(("http://", "https://")):
+                continue
+            if _origin(source) != _origin(base):
+                continue
+            if SKIP_ASSET.search(urlsplit(source).path or ""):
+                continue
+            if DESTRUCTIVE.search(urlsplit(source).path or ""):
+                continue
+            if source in seen:
+                continue
+            seen.add(source)
+            budget -= 1
+            request = Request(source, method="HEAD", headers={
+                "User-Agent": "TestForge-Explorer/1.0 (+deterministic black-box QA)"})
+            status = 0
+            try:
+                with self._opener.open(request, timeout=min(self.timeout, 4.0)) as response:
+                    status = int(getattr(response, "status", 200) or 200)
+            except HTTPError as exc:
+                status = int(exc.code)
+            except (URLError, TimeoutError, OSError):
+                status = 0
+            page.checked_links.append({"url": source[:2000], "status": status})
 
     def _check_images(self, page: Page, base: str) -> None:
         budget = 8
@@ -655,6 +707,25 @@ def check_network(page: Page) -> list[Finding]:
     return findings
 
 
+def check_links(page: Page) -> list[Finding]:
+    """Report in-page navigation targets that do not answer."""
+    broken = [item for item in page.checked_links if int(item.get("status") or 0) >= 400]
+    if not broken:
+        return []
+    return [Finding(
+        check="broken-link", category="availability", severity="high",
+        title=f"{len(broken)} broken link(s) on {_path(page.url)}",
+        detail="A link on the crawled page answers 4xx or 5xx. Users follow these and land on an error, "
+               "which is a defect a passing record/replay never notices.",
+        url=page.url, expected="Every in-page link answers 2xx or a deliberate redirect",
+        actual=scrub(str(broken[0].get("url") or "")),
+        evidence={"links": broken[:10]},
+        replay_steps=_replay(page.url, [{"action": "assert_link_ok", "value": broken[0].get("url"),
+                                         "label": "Assert the link answers"}]),
+        signature=_signature("broken-link", _path(page.url), str(broken[0].get("url"))[:160]),
+    )]
+
+
 def check_duplicate_ids(page: Page) -> list[Finding]:
     counts: dict[str, int] = {}
     for value in page.ids:
@@ -829,6 +900,7 @@ CHECKS = (
     ("http-status", check_http),
     ("console", check_console),
     ("network", check_network),
+    ("links", check_links),
     ("duplicate-id", check_duplicate_ids),
     ("accessible-name", check_accessible_names),
     ("security", check_security),
@@ -895,7 +967,158 @@ class Explorer:
                     queue.append((link, depth + 1))
         return self.pages
 
+    # -- active probing ----------------------------------------------------
+    @staticmethod
+    def _form_action(form: dict, base: str) -> str | None:
+        """The absolute action URL of a form, or None when it is unsafe.
+
+        Only same-origin http(s) actions on non-destructive paths are probed.
+        Off-origin actions (which would be a finding of their own) and
+        destructive paths are never submitted.
+        """
+        action = str(form.get("action") or "").strip()
+        if not action:
+            return base
+        absolute = urljoin(base, action)
+        if _origin(absolute) != _origin(base):
+            return None
+        if urlsplit(absolute).scheme not in ("http", "https"):
+            return None
+        if DESTRUCTIVE.search(urlsplit(absolute).path or ""):
+            return None
+        return absolute
+
+    @staticmethod
+    def _form_payload(form: dict) -> dict | None:
+        """A deterministic, minimal payload for one form, or None if unsafe.
+
+        Empty text values: they exercise server-side required-field validation
+        without ever guessing a real value. Password fields over plain HTTP are
+        refused outright (submitting them would leak the probe), file inputs are
+        skipped, and the payload is bounded to keep a hostile form harmless.
+        """
+        fields = form.get("fields") or []
+        if len(fields) > 20:
+            return None
+        payload: dict = {}
+        for field in fields:
+            name = str(field.get("name") or "").strip()
+            if not name or not re.fullmatch(r"[\w.-]{1,120}", name):
+                continue
+            kind = str(field.get("type") or "").lower()
+            if kind == "password":
+                return None
+            if kind in {"file", "submit", "button", "reset", "image", "hidden"}:
+                continue
+            if kind == "email":
+                payload[name] = "tf@example.test"
+            elif kind == "number":
+                payload[name] = "1"
+            elif kind in ("checkbox", "radio"):
+                continue
+            else:
+                payload[name] = "tf-probe"
+        return payload
+
+    def _submit_form(self, url: str, method: str, payload: dict) -> tuple[int, str]:
+        """Submit one probe and return (status, final_url). Never raises."""
+        data = None
+        headers = {"User-Agent": "TestForge-Explorer/1.0 (+deterministic black-box QA)"}
+        if method.lower() == "post":
+            data = urlencode(payload).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        request = Request(url, data=data, headers=headers, method=method.upper())
+        opener = build_opener()
+        current = url
+        try:
+            response = opener.open(request, timeout=FORM_PROBE_TIMEOUT)
+        except HTTPError as exc:
+            status = int(exc.code)
+            try:
+                exc.close()
+            except Exception:
+                pass
+            return status, current
+        except (URLError, TimeoutError, OSError):
+            return 0, current
+        except Exception:  # noqa: BLE001 - a probe failure is data, never a crash
+            return 0, current
+        try:
+            status = int(getattr(response, "status", 200) or 200)
+            final = response.geturl()
+            response.close()
+            return status, final
+        except Exception:
+            return 0, current
+
+    def probe_forms(self, pages: list[Page]) -> list[Finding]:
+        """Actively probe a bounded number of forms for server-side failures.
+
+        This is the step that separates discovery from replay: a crawl only sees
+        what a browser renders; submitting safe, empty payloads surfaces the
+        validation and error paths a crawl cannot reach. Deterministic, bounded
+        and refuses anything destructive or off-origin.
+        """
+        findings: list[Finding] = []
+        submitted = 0
+        for page in pages:
+            if submitted >= FORM_PROBE_MAX:
+                break
+            for form in page.forms:
+                if submitted >= FORM_PROBE_MAX:
+                    break
+                url = self._form_action(form, page.url)
+                if url is None:
+                    continue
+                payload = self._form_payload(form)
+                if not payload:
+                    continue
+                method = str(form.get("method") or "get").lower()
+                if method not in ("get", "post"):
+                    continue
+                submitted += 1
+                status, _final = self._submit_form(url, method, payload)
+                fields = [str(field.get("name") or "") for field in form.get("fields") or []][:8]
+                if status and status >= 400:
+                    severity = "critical" if status >= 500 else "high"
+                    findings.append(Finding(
+                        check="form-submit", category="availability", severity=severity,
+                        title=f"Form on {_path(page.url)} answered HTTP {status}",
+                        detail=f"A safe, empty probe submission to {_path(url)} returned HTTP {status}. "
+                               f"Server-side validation and error handling are part of the surface a scripted "
+                               f"suite rarely covers, and a 4xx/5xx here is a real defect.",
+                        url=url, expected="2xx, or a deliberate validation page",
+                        actual=f"HTTP {status}",
+                        evidence={"status": status, "method": method.upper(),
+                                  "fields": fields, "page": page.url},
+                        replay_steps=[{"action": "form_probe", "value": url,
+                                      "label": f"Submit probe to {_path(url)}"},
+                                      {"action": "assert_status", "value": "2xx",
+                                       "label": "Assert the probe answers 2xx"}],
+                        signature=_signature("form-submit", _path(url), method.upper(), status),
+                    ))
+        return findings
+
     # -- verification -----------------------------------------------------
+    def _reproduce_form(self, finding: Finding) -> bool:
+        """Re-submit the same safe probe and compare the answer."""
+        evidence = finding.evidence or {}
+        page_url = str(evidence.get("page") or finding.url)
+        try:
+            page = self.fetcher.fetch(page_url)
+        except FetchError:
+            return False
+        for form in page.forms:
+            if self._form_action(form, page.url) != finding.url:
+                continue
+            payload = self._form_payload(form)
+            if payload is None:
+                return False
+            status, _final = self._submit_form(finding.url, str(evidence.get("method") or "POST").lower(),
+                                               payload)
+            return status == int(evidence.get("status") or 0)
+        return False
+
     def verify_findings(self, findings: list[Finding]) -> list[Finding]:
         """Re-fetch the page and reproduce the check. Only reproductions verify."""
         verified: list[Finding] = []
@@ -910,6 +1133,13 @@ class Explorer:
                 continue
             attempts_used += 1
             finding.attempts = 1
+            if finding.check == "form-submit":
+                match = self._reproduce_form(finding)
+                finding.attempts = 2 if match else 1
+                finding.verified = match
+                finding.verification = "reproduced on a fresh submission" if match else "did not reproduce on a fresh submission"
+                verified.append(finding)
+                continue
             try:
                 page = self.fetcher.fetch(finding.url)
             except FetchError as exc:
@@ -966,6 +1196,10 @@ class Explorer:
                 continue
             grouped[finding.signature] = finding
             counts[finding.signature] = 1
+        active = self.probe_forms(pages)
+        for finding in active:
+            grouped.setdefault(finding.signature, finding)
+            counts[finding.signature] = 1
         findings = self.verify_findings(list(grouped.values()))
         for finding in findings:
             finding.evidence = {**finding.evidence, "occurrences": counts.get(finding.signature, 1)}
@@ -981,7 +1215,8 @@ class Explorer:
             "generated_at": _now_iso(),
             "elapsed_seconds": elapsed,
             "limits": {"pages": self.max_pages, "depth": self.max_depth,
-                       "budget_seconds": self.budget_seconds, "verifications": self.max_verifications},
+                       "budget_seconds": self.budget_seconds, "verifications": self.max_verifications,
+                       "form_probes": FORM_PROBE_MAX},
             "pages": [{"url": page.url, "status": page.status, "elapsed_ms": page.elapsed_ms,
                        "title": clip(page.title, 200)} for page in pages],
             "fetch_failures": self.failures[:50],
@@ -994,6 +1229,9 @@ class Explorer:
                 "Only findings marked verified reproduced on a fresh fetch. Unverified findings are kept, "
                 "labelled and must not be filed as defects without a human check.",
                 "Destructive paths (logout, delete, pay, unsubscribe) are never followed.",
+                "Active probing is bounded and deterministic: a small number of in-page links are verified "
+                "and a small number of forms are submitted with safe, empty payloads so server-side "
+                "validation and error paths are discovered, not just rendered.",
                 f"Scan mode: {getattr(self.fetcher, 'mode', 'injected')}. "
                 + ("Rendered DOM, console and network signals included." if getattr(self.fetcher, "mode", "") == "browser"
                    else "Static HTML analysis; set TF_EXPLORER_BROWSER=1 for rendered DOM and console signals."),

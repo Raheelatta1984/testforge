@@ -439,3 +439,106 @@ function IntelTab() {
 }
 
 window.IntelTab = IntelTab;
+
+function CaptchaSolverTab() {
+  const [overview, setOverview] = React.useState(null);
+  const [challenge, setChallenge] = React.useState("");
+  const [backend, setBackend] = React.useState("");
+  const [image, setImage] = React.useState("");
+  const [result, setResult] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+
+  React.useEffect(() => {
+    API.get("/api/captcha/overview").then((data) => {
+      setOverview(data);
+      setBackend(data.default_backend || "heuristic");
+    }).catch(() => {});
+  }, []);
+
+  const solve = async () => {
+    setBusy(true);
+    setError("");
+    setResult(null);
+    try {
+      const body = { backend };
+      if (image.trim()) body.image = image.trim();
+      else body.challenge = challenge;
+      const data = await API.post("/api/captcha/analyze", body);
+      setResult(data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const useImage = !!image.trim();
+
+  return e("div", { className: "space-y-4" },
+    e(GuideSection, { id: "captcha-intro", label: "CAPTCHA solver · first-class, pluggable",
+      action: "A solver, not a bypass: it answers a challenge or reports unsolved, honestly." },
+    e("section", { className: "rounded-2xl border border-indigo-800 bg-slate-900 p-4 space-y-2" },
+      e("div", { className: "text-[10px] font-bold tracking-widest text-indigo-300" }, "🧩 CAPTCHA SOLVER"),
+      e("h1", { className: "text-xl font-bold text-slate-100" }, "Solve the challenges a recorded flow hits"),
+      e("p", { className: "text-sm text-slate-300" },
+        "The solver answers a CAPTCHA with a concrete result or an honest 'unsolved' — it never claims a challenge it did not solve. The engine is pluggable, not one brittle image classifier: a deterministic offline heuristic backend, a configurable OCR adapter over a registered provider, and reCAPTCHA/hCaptcha adapters behind one interface."),
+      overview && e("p", { className: "text-[10px] text-slate-400" },
+        `Default backend: ${overview.default_backend} · ${Object.keys(overview.backends).length} backend(s) · ` +
+        `challenge up to ${overview.limits.max_text_chars} chars · image up to ${overview.limits.max_image_kb} KB.`),
+      error && e("p", { role: "alert", className: "text-xs text-red-300 bg-red-950/40 border border-red-800/40 rounded-lg p-2" }, error))),
+
+    overview && e(GuideSection, { id: "captcha-backends", label: "Backends · what is configured",
+      action: "heuristic needs nothing; ocr/sitekey backends report their status." },
+    e("section", { className: "rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2" },
+      e("h2", { className: "text-sm font-bold text-indigo-300" }, "Registered solver backends"),
+      e("div", { className: "grid gap-2 sm:grid-cols-2" },
+        Object.entries(overview.backends).map(([name, meta]) =>
+          e("div", { key: name, className: "rounded-lg border border-slate-800 bg-slate-950 p-3" },
+            e("div", { className: "flex items-center justify-between gap-2" },
+              e("strong", { className: "text-[11px] text-slate-100" }, name),
+              e("span", { className: "text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300" },
+                meta.configured ? "configured" : "needs config")),
+            e("p", { className: "text-[10px] text-slate-400 mt-1" }, meta.description)))))),
+
+    e(GuideSection, { id: "captcha-solve", label: "Solve a challenge",
+      action: "Enter a text challenge or an image, pick a backend, solve." },
+    e("section", { className: "rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-2" },
+      e("h2", { className: "text-sm font-bold text-indigo-300" }, "Try the solver"),
+      e("p", { className: "text-[10px] text-slate-400" },
+        "The heuristic backend solves arithmetic (e.g. 3 + 4) and word tokens offline. The OCR backend needs a provider configured (TF_CAPTCHA_OCR_PROVIDER); without one it reports unsolved rather than guessing."),
+      e("div", { className: "flex flex-wrap gap-2 items-center" },
+        e("select", { value: backend, onChange: event => setBackend(event.target.value),
+          "aria-label": "Solver backend",
+          className: "bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px]" },
+          Object.keys(overview ? overview.backends : { heuristic: {} }).map((name) =>
+            e("option", { key: name, value: name }, name))),
+        !useImage && e("input", { value: challenge, onChange: event => setChallenge(event.target.value),
+          placeholder: "challenge text, e.g. 3 + 4", "aria-label": "Challenge text",
+          className: "flex-1 min-w-[200px] bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px]" }),
+        e("button", { type: "button", onClick: solve, disabled: busy || (!challenge.trim() && !image.trim()),
+          className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-600 disabled:opacity-50" },
+          busy ? "SOLVING…" : "SOLVE")),
+      useImage
+        ? e("textarea", { value: image, onChange: event => setImage(event.target.value), rows: 3,
+            placeholder: "base64 image data (optionally a data: URL)", "aria-label": "Image (base64)",
+            className: "w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono" })
+        : e("textarea", { value: image, onChange: event => setImage(event.target.value), rows: 2,
+            placeholder: "or paste a base64 image (use the ocr backend)…", "aria-label": "Image (base64, optional)",
+            className: "w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono" }),
+      result && e("div", { className: "rounded-lg border border-slate-700 bg-slate-950 p-3 space-y-1" },
+        e("div", { className: "flex items-center gap-2" },
+          e("span", { className: "text-[10px] font-bold px-2 py-0.5 rounded",
+            style: { background: result.ok ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.15)" } },
+            result.ok ? "SOLVED" : "UNSOLVED"),
+          e("span", { className: "text-[10px] text-slate-300" },
+            `backend ${result.result.backend} · confidence ${result.result.confidence} · ${result.result.latency_ms} ms`)),
+        result.result.text !== null && result.result.text !== undefined &&
+          e("div", { className: "text-[11px] text-slate-100" },
+            e("span", { className: "text-slate-400" }, "answer: "),
+            e("strong", null, result.result.text)),
+        e("div", { className: "text-[10px] text-slate-400" }, result.result.note)))));
+
+}
+
+window.CaptchaSolverTab = CaptchaSolverTab;
