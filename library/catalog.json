@@ -137,6 +137,13 @@
       ]
     },
     {
+      "id": "60a685de-38ed-4924-aafb-77f980668f07",
+      "name": "Demo",
+      "path": "library/projects/60a685de-38ed-4924-aafb-77f980668f07/project.json",
+      "recordings": [],
+      "variables": []
+    },
+    {
       "id": "1c7a86a9-9525-4bd4-b5f0-df360a7b49f1",
       "name": "Harris Farm Website",
       "path": "library/projects/1c7a86a9-9525-4bd4-b5f0-df360a7b49f1/project.json",
