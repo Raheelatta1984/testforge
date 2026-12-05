@@ -85,6 +85,15 @@ projects:
       # playwright >=1.64 crashes at launch with --single-process --no-zygote.
       - key: TF_BROWSER_MODE
         value: bundled
+      # If this deployment's network blocks plain DNS (port 53) while HTTPS
+      # egress works, Chromium fails every external navigation with
+      # ERR_NAME_NOT_RESOLVED (see docs/demo-deployment-guide.md section 5).
+      # Uncomment to switch the browser to secure DNS-over-HTTPS instead;
+      # test first - it changes which resolver answers every lookup.
+      # - key: TF_BROWSER_DOH
+      #   value: "1"
+      # - key: TF_BROWSER_DOH_TEMPLATES
+      #   value: https://cloudflare-dns.com/dns-query
       - key: TF_MAX_BROWSERS
         value: "1"
       - key: TF_VIEWPORT_WIDTH

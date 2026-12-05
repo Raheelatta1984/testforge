@@ -209,6 +209,76 @@ class BrowserLaunchTests(unittest.TestCase):
         finally:
             _env_restore(saved)
 
+    def test_UT_BRW_06_dns_over_https_is_opt_in(self):
+        # Networks that block plain DNS (port 53) can still reach public DoH
+        # resolvers over HTTPS; the flag must stay off unless asked for.
+        saved = _env_set(TF_BROWSER_DOH=None, TF_CHROMIUM_PATH=None, TF_CHROMIUM_LIBS=None)
+        try:
+            args = launch_kwargs()["args"]
+            self.assertNotIn("--enable-features=DnsOverHttps", args)
+            self.assertFalse(any(arg.startswith("--dns-over-https") for arg in args))
+        finally:
+            _env_restore(saved)
+        saved = _env_set(TF_BROWSER_DOH="1", TF_CHROMIUM_PATH=None, TF_CHROMIUM_LIBS=None)
+        try:
+            args = launch_kwargs()["args"]
+            self.assertIn("--enable-features=DnsOverHttps", args)
+            self.assertIn("--dns-over-https-mode=secure", args)
+            self.assertTrue(any(arg.startswith("--dns-over-https-templates=") for arg in args))
+        finally:
+            _env_restore(saved)
+        saved = _env_set(TF_BROWSER_DOH="1", TF_BROWSER_DOH_TEMPLATES="https://dns.google/dns-query",
+                         TF_CHROMIUM_PATH=None, TF_CHROMIUM_LIBS=None)
+        try:
+            self.assertIn("--dns-over-https-templates=https://dns.google/dns-query", launch_kwargs()["args"])
+        finally:
+            _env_restore(saved)
+
+
+class NetStatusTests(unittest.TestCase):
+    """/api/net/status tells the dashboard whether external names resolve at all."""
+
+    def setUp(self):
+        import app.main as main_module
+        self.main = main_module
+        main_module._NET_STATUS.update(ok=None, checked_at=0.0, detail="")
+
+    def test_UT_NET_01_probe_reports_a_blocked_resolver(self):
+        import socket
+
+        def refuse(*args, **kwargs):
+            raise socket.gaierror(-2, "Name or service not known")
+
+        with patch("socket.getaddrinfo", side_effect=refuse):
+            payload = asyncio.run(self.main.net_status())
+        self.assertFalse(payload["external_dns"])
+        self.assertIn("Name or service not known", payload["detail"])
+        self.assertEqual(payload["host"], self.main.NET_PROBE_HOST)
+        # Cached: a second call must not probe again.
+        with patch("socket.getaddrinfo", side_effect=AssertionError("probed twice")):
+            payload = asyncio.run(self.main.net_status())
+        self.assertFalse(payload["external_dns"])
+
+    def test_UT_NET_02_probe_timeout_is_inconclusive_not_failed(self):
+        import asyncio as asyncio_module
+
+        async def instant_timeout(awaitable, timeout=None):
+            awaitable.close()  # never awaited; close it instead of leaking it
+            raise asyncio_module.TimeoutError()
+
+        with patch("asyncio.wait_for", instant_timeout):
+            payload = asyncio.run(self.main.net_status())
+        self.assertIsNone(payload["external_dns"])
+        self.assertIn("timed out", payload["detail"])
+
+    def test_UT_NET_03_probe_reports_a_working_resolver(self):
+        import socket
+
+        with patch("socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]):
+            payload = asyncio.run(self.main.net_status())
+        self.assertTrue(payload["external_dns"])
+        self.assertEqual(payload["detail"], "")
+
 
 class SecurityTests(unittest.TestCase):
     """Pen-test scenarios: attack the credential surface and pin its blast radius."""
@@ -700,6 +770,50 @@ class ReplayTests(unittest.TestCase):
         finally:
             _env_restore(saved)
 
+    def test_UT_REP_12_navigate_network_error_becomes_a_plain_reason(self):
+        # The live demo failure: replaying a recording against a site the
+        # deployment cannot resolve surfaced Playwright's raw line
+        # "Page.goto: net::ERR_NAME_NOT_RESOLVED at https://www.kroger.com/".
+        # The run log must say what actually happened instead.
+        class DnslessPage(FakePage):
+            async def goto(self, url, wait_until=None, timeout=None):
+                self.gotos.append((url, wait_until, timeout))
+                raise Exception(f"Page.goto: net::ERR_NAME_NOT_RESOLVED at {url}")
+
+        page = DnslessPage()
+        with self.assertRaises(RuntimeError) as caught:
+            asyncio.run(replay_step(page, {"action": "navigate", "value": "https://www.kroger.com/"}, {}))
+        message = str(caught.exception)
+        self.assertIn("Could not reach 'www.kroger.com'", message)
+        self.assertIn("net::ERR_NAME_NOT_RESOLVED", message, "the underlying code stays visible")
+        self.assertNotIn("Page.goto:", message, "no raw Playwright line reaches the run log")
+        self.assertNotIn("\n", message, "run logs keep the first line only")
+
+    def test_UT_REP_13_non_network_navigate_error_keeps_its_message(self):
+        class OddPage(FakePage):
+            async def goto(self, url, wait_until=None, timeout=None):
+                raise Exception("Page.goto: some unrelated engine failure")
+
+        with self.assertRaises(Exception) as caught:
+            asyncio.run(replay_step(OddPage(), {"action": "navigate", "value": "https://example.com/"}, {}))
+        self.assertEqual(str(caught.exception), "Page.goto: some unrelated engine failure")
+
+    def test_UT_REP_14_resilient_goto_maps_network_failures(self):
+        # The StepRuntime path (plans, agents, exported replays) must explain
+        # network failures the same way the single-run executor does.
+        from app.step_runtime import _goto_resilient
+
+        class DnslessPage(FakePage):
+            async def goto(self, url, wait_until=None, timeout=None):
+                self.gotos.append((url, wait_until, timeout))
+                raise Exception(f"Page.goto: net::ERR_NAME_NOT_RESOLVED at {url}")
+
+        page = DnslessPage()
+        with self.assertRaises(RuntimeError) as caught:
+            asyncio.run(_goto_resilient(page, "https://www.kroger.com/", 20000))
+        self.assertIn("Could not reach 'www.kroger.com'", str(caught.exception))
+
+
     def test_UT_REP_02_click_selector(self):
         page = FakePage(known={"#go"})
         asyncio.run(replay_step(page, {"action": "click", "selector": {"primary": "#go", "x": 1, "y": 2}}, {}))
@@ -746,6 +860,43 @@ class ReplayTests(unittest.TestCase):
     def test_UT_REP_09_navigate_without_url(self):
         with self.assertRaises(RuntimeError):
             asyncio.run(replay_step(FakePage(), {"action": "navigate", "value": ""}, {}))
+
+
+class RecorderWarningTests(unittest.TestCase):
+    """A start URL this deployment cannot reach must not be a silent blank frame.
+
+    The recorder keeps the session live when the initial goto fails (that is
+    what rescued slow external pages), but a network-level failure left the
+    visitor staring at an empty preview with no explanation.
+    """
+
+    def test_UT_REC_01_goto_network_failure_warns_and_keeps_the_session_live(self):
+        from app.recorder import RecorderSession
+
+        class DnslessPage(FakePage):
+            async def goto(self, url, wait_until=None, timeout=None):
+                self.gotos.append((url, wait_until, timeout))
+                raise Exception(f"Page.goto: net::ERR_NAME_NOT_RESOLVED at {url}")
+
+        session = RecorderSession("rec-warning", "https://www.kroger.com/", 0)
+        session.page = DnslessPage()
+        broadcast = []
+
+        async def listener(payload):
+            broadcast.append(payload)
+
+        session.add_listener(listener)
+
+        async def exercise():
+            await session._goto_fast("https://www.kroger.com/")
+
+        asyncio.run(exercise())
+        self.assertIsNotNone(session.warning)
+        self.assertIn("Could not reach 'www.kroger.com'", session.warning)
+        self.assertIn("net::ERR_NAME_NOT_RESOLVED", session.warning)
+        self.assertTrue(any(item.get("type") == "warning" for item in broadcast))
+        self.assertTrue(any("Could not reach" in line for line in session._save_logs))
+        self.assertNotEqual(session.status, "error", "the session stays live for a fixture recording")
 
 
 class RunTests(unittest.TestCase):
@@ -2625,6 +2776,127 @@ class ExecutorWindowTests(unittest.TestCase):
             run = Run(recording_id=recording.id, status="queued")
             db.add(run); db.commit(); db.refresh(run)
             return run.id
+
+    def _recording_with_url(self, name, start_url, step_url):
+        """A one-step recording whose first navigate targets an absolute URL."""
+        from app.db import Project, Recording, RecordingStep
+        with SessionLocal() as db:
+            project = Project(name=name, base_url="")
+            db.add(project); db.commit(); db.refresh(project)
+            recording = Recording(project_id=project.id, name=name, start_url=start_url)
+            db.add(recording); db.commit(); db.refresh(recording)
+            db.add(RecordingStep(recording_id=recording.id, order=1, action="navigate",
+                                 value=step_url, label="Open"))
+            db.commit()
+            run = Run(recording_id=recording.id, status="queued")
+            db.add(run); db.commit(); db.refresh(run)
+            return run.id
+
+    def _run_with_resolver(self, run_id, on_event, resolver, preflight="1", page=None):
+        """Drive execute_run with a controlled socket resolver and a fake browser."""
+        import socket
+        import app.executor as executor
+        from tests.fakes import FakePage, FakePlaywright
+
+        page = page or FakePage()
+        fake = FakePlaywright(page)
+        saved_env = _env_set(TF_NAVIGATE_PREFLIGHT=preflight)
+        original = executor.async_playwright
+        real_resolver = socket.getaddrinfo
+        socket.getaddrinfo = resolver
+        executor.async_playwright = lambda: fake
+        try:
+            asyncio.run(execute_run(run_id, on_event))
+        finally:
+            socket.getaddrinfo = real_resolver
+            executor.async_playwright = original
+            _env_restore(saved_env)
+        return fake
+
+    def test_UT_RUN_12_dns_preflight_fails_the_run_before_the_browser_launches(self):
+        import socket
+
+        run_id = self._recording_with_url("dns-blocked", "https://www.kroger.com/", "https://www.kroger.com/")
+        events = []
+
+        async def on_event(event):
+            events.append(event)
+
+        def refuse(*args, **kwargs):
+            raise socket.gaierror(-2, "Name or service not known")
+
+        fake = self._run_with_resolver(run_id, on_event, refuse)
+        with SessionLocal() as db:
+            saved = db.get(Run, run_id)
+            self.assertEqual(saved.status, "error")
+            self.assertIn("cannot resolve 'www.kroger.com'", saved.rog_monitor_log or "")
+            self.assertIsNotNone(saved.finished_at)
+        self.assertEqual(events[-1]["status"], "error")
+        self.assertIn("www.kroger.com", events[-1]["error"])
+        self.assertIn("fixture", events[-1]["error"].lower(), "the reason points at what still works")
+        self.assertIsNone(fake.launch_kwargs, "the browser must never launch when DNS fails the preflight")
+
+    def test_UT_RUN_13_preflight_skips_local_and_reserved_hosts(self):
+        import socket
+
+        run_id = self._recording_with_url("reserved-host", "https://fixture.test/app", "https://fixture.test/app")
+        events = []
+
+        async def on_event(event):
+            events.append(event)
+
+        def refuse(*args, **kwargs):
+            raise socket.gaierror(-2, "Name or service not known")
+
+        fake = self._run_with_resolver(run_id, on_event, refuse)
+        with SessionLocal() as db:
+            self.assertEqual(db.get(Run, run_id).status, "passed")
+        self.assertIsNotNone(fake.launch_kwargs, "a reserved-TLD target must reach the browser, not the preflight")
+
+    def test_UT_RUN_14_preflight_can_be_switched_off(self):
+        import socket
+
+        run_id = self._recording_with_url("preflight-off", "https://www.kroger.com/", "https://www.kroger.com/")
+        events = []
+
+        async def on_event(event):
+            events.append(event)
+
+        def refuse(*args, **kwargs):
+            raise socket.gaierror(-2, "Name or service not known")
+
+        fake = self._run_with_resolver(run_id, on_event, refuse, preflight="0")
+        with SessionLocal() as db:
+            self.assertEqual(db.get(Run, run_id).status, "passed")
+        self.assertIsNotNone(fake.launch_kwargs, "TF_NAVIGATE_PREFLIGHT=0 skips the check entirely")
+
+    def test_UT_RUN_15_network_error_at_goto_becomes_a_plain_step_reason(self):
+        import socket
+
+        class DnslessPage(FakePage):
+            async def goto(self, url, wait_until=None, timeout=None):
+                self.gotos.append((url, wait_until, timeout))
+                raise Exception(f"Page.goto: net::ERR_NAME_NOT_RESOLVED at {url}")
+
+        run_id = self._recording_with_url("goto-dns", "https://www.kroger.com/", "https://www.kroger.com/")
+        events = []
+
+        async def on_event(event):
+            events.append(event)
+
+        # The preflight answers fine (a resolver answered; an egress policy may
+        # still cut the connection), so the browser launches and goto fails.
+        def resolve(*args, **kwargs):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        self._run_with_resolver(run_id, on_event, resolve, page=DnslessPage())
+        self.assertEqual(events[-1]["status"], "failed")
+        self.assertIn("Could not reach 'www.kroger.com'", events[-1]["error"])
+        self.assertIn("net::ERR_NAME_NOT_RESOLVED", events[-1]["error"])
+        with SessionLocal() as db:
+            saved = db.get(Run, run_id)
+            self.assertEqual(saved.status, "failed")
+            self.assertIn("Could not reach 'www.kroger.com'", saved.execution_log[0]["error"])
 
     def _drive(self, display_window, viewers):
         import app.executor as executor

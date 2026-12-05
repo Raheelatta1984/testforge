@@ -300,12 +300,68 @@ def check_url(url):
     return url
 
 
+# Chromium reports network-level navigation failures with a net:: code. A bare
+# "Page.goto: net::ERR_NAME_NOT_RESOLVED at https://..." tells a reviewer nothing
+# about WHY: on a deployment whose network cannot resolve external names (a
+# sandboxed demo, a VPN without split DNS, a firewall) every external recording
+# dies with that one opaque line. These map the common codes to one honest,
+# plain-language reason a run log can show instead.
+NETWORK_ERROR_HINTS = (
+    ("net::ERR_NAME_NOT_RESOLVED", "the site's name could not be resolved (DNS lookup failed)"),
+    ("net::ERR_INTERNET_DISCONNECTED", "this instance has no outbound internet connection"),
+    ("net::ERR_ADDRESS_UNREACHABLE", "the site's address is unreachable from this instance"),
+    ("net::ERR_CONNECTION_TIMED_OUT", "the site never accepted a connection"),
+    ("net::ERR_CONNECTION_REFUSED", "the site refused the connection"),
+    ("net::ERR_CONNECTION_RESET", "the connection was cut before the site answered"),
+    ("net::ERR_CONNECTION_CLOSED", "the connection was closed before the site answered"),
+    ("net::ERR_ACCESS_DENIED", "this instance's network policy denies this address"),
+    ("net::ERR_TUNNEL_CONNECTION_FAILED", "the outbound proxy refused the tunnel to the site"),
+    ("net::ERR_PROXY_CONNECTION_FAILED", "the outbound proxy itself is unreachable"),
+    ("net::ERR_EMPTY_RESPONSE", "the site closed the connection without answering"),
+    ("net::ERR_SSL_PROTOCOL_ERROR", "the TLS handshake with the site failed"),
+    ("net::ERR_CERT_AUTHORITY_INVALID", "the site's TLS certificate is not trusted by this instance"),
+)
+
+
+def explain_network_error(exc, url="") -> str | None:
+    """One-line human reason for a Chromium net:: navigation failure, else None.
+
+    Playwright navigation errors carry the code in their text (for example
+    "Page.goto: net::ERR_NAME_NOT_RESOLVED at https://..."). Only exceptions
+    whose text contains a net:: code are translated; everything else keeps its
+    original message so debugging stays possible. Always single-line: run logs
+    keep the first line of an error only.
+    """
+    text = str(exc)
+    if "net::" not in text:
+        return None
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:
+        host = ""
+    for code, hint in NETWORK_ERROR_HINTS:
+        if code in text:
+            target = f"'{host}'" if host else "the site"
+            extra = ""
+            if code == "net::ERR_NAME_NOT_RESOLVED":
+                extra = (" The site may be down, or this deployment's network cannot resolve external names"
+                         " (VPN, firewall, sandboxed demo). Same-origin fixture URLs such as /demo.html always work.")
+            return f"Could not reach {target}: {hint} ({code}).{extra}"
+    return None
+
+
 async def _goto_resilient(page, url: str, timeout_ms: int) -> None:
     """Navigate with domcontentloaded, recovering if slow scripts stall the event."""
     try:
         await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
     except Exception as exc:
         if "Timeout" not in type(exc).__name__ and "Timeout" not in str(exc):
+            # A network-level failure (unresolvable name, refused connection)
+            # means this deployment cannot reach the target at all; say so in
+            # plain language instead of forwarding the raw Playwright line.
+            reason = explain_network_error(exc, url)
+            if reason:
+                raise RuntimeError(reason) from exc
             raise
         current = getattr(page, "url", None) or ""
         if current and current != "about:blank":

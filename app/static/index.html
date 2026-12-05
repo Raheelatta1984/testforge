@@ -446,6 +446,9 @@ function Recorder({ project, onRun, liveWindow }) {
   const [frame, setFrame] = useState(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  // Non-fatal reason the start URL never opened (DNS blocked, site cut). The
+  // session stays live, so this is a note next to the preview, not an alert.
+  const [netNote, setNetNote] = useState("");
   const [saveNote, setSaveNote] = useState("");
   const [saveState, setSaveState] = useState("");
   const [steps, setSteps] = useState([]);
@@ -548,6 +551,7 @@ function Recorder({ project, onRun, liveWindow }) {
           API.get("/api/recordings/" + recId + "/session"),
           fetch("/api/recordings/" + recId + "/frame?t=" + Date.now())
         ]);
+        if (session.warning) setNetNote(session.warning); else setNetNote("");
         if (session.error) { setError(session.error); setStatus("Browser error"); }
         else if (session.status === "live") {
           setStatus("Browser live ⚡ FAST");
@@ -593,7 +597,7 @@ function Recorder({ project, onRun, liveWindow }) {
     } catch (err) { setError(err.message); }
   };
   const start = async () => {
-    setBusy(true); setError(""); setStarting(true); setSaveNote(""); setSteps([]); setFrame(null);
+    setBusy(true); setError(""); setStarting(true); setSaveNote(""); setNetNote(""); setSteps([]); setFrame(null);
     setStatus("Creating recording… FAST ⚡");
     try {
       const recording = await API.post("/api/recordings", {
@@ -614,7 +618,7 @@ function Recorder({ project, onRun, liveWindow }) {
   // ones instead of starting a second, unrelated recording. This is the rescue
   // path for a session that was never saved.
   const resume = async (recording) => {
-    setBusy(true); setError(""); setResumeBusy(recording.id);
+    setBusy(true); setError(""); setResumeBusy(recording.id); setNetNote("");
     try {
       const full = await API.get("/api/recordings/" + recording.id);
       initialStepsLoaded.current = true;   // steps come from the recording itself
@@ -767,6 +771,7 @@ function Recorder({ project, onRun, liveWindow }) {
         e("button", { onClick: stop, className: "bg-red-600 px-4 py-1 rounded font-bold text-xs" }, "SAVE"))
     ),
     error && e("p", { role: "alert", className: "text-sm text-red-300 px-1" }, error),
+    netNote && e("p", { role: "status", className: "text-[11px] px-2 py-1 rounded-lg border bg-amber-950/40 border-amber-800/40 text-amber-200" }, "⚠ " + netNote),
     saveNote && e("p", { role: "status", className: "text-[11px] px-2 py-1 rounded-lg border " +
       (saveState === "published" ? "bg-emerald-950/40 border-emerald-800/40 text-emerald-200"
         : saveState === "refused" ? "bg-red-950/40 border-red-800/40 text-red-200"

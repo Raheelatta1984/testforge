@@ -103,6 +103,17 @@ def launch_kwargs() -> dict:
     # TF_BROWSER_SINGLE_PROCESS=1 for older/stand-in Chromium builds only.
     if os.environ.get("TF_BROWSER_SINGLE_PROCESS", "0") == "1":
         args.extend(["--single-process", "--no-zygote"])
+    # Some hosted networks allow outbound HTTPS but block plain DNS (port 53).
+    # Chromium then fails every external navigation with ERR_NAME_NOT_RESOLVED
+    # while the host itself may fetch fine over HTTPS. Opt-in, because it
+    # changes which resolver answers every lookup: TF_BROWSER_DOH=1 switches
+    # Chromium to secure DNS-over-HTTPS using TF_BROWSER_DOH_TEMPLATES (a
+    # Chromium DoH template URL; Cloudflare by default).
+    if os.environ.get("TF_BROWSER_DOH", "").strip().lower() in {"1", "true", "yes", "on"}:
+        args.append("--enable-features=DnsOverHttps")
+        args.append("--dns-over-https-mode=secure")
+        templates = os.environ.get("TF_BROWSER_DOH_TEMPLATES", "").strip() or "https://cloudflare-dns.com/dns-query"
+        args.append(f"--dns-over-https-templates={templates}")
     # A Chromium built for another distribution can need one extra flag that this
     # project does not set for the bundled browser (for example
     # --ozone-platform=headless on a serverless build). Only the operator knows

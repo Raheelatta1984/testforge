@@ -13,8 +13,11 @@ import base64
 import datetime
 import inspect
 import os
+import socket
 import time
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
 
@@ -24,13 +27,65 @@ from app.browser import Preview, explain_launch_error, launch_kwargs, trace_ok, 
 from app.config import ARTIFACTS, logger
 from app.db import Recording, Run, SessionLocal, interpolate, resolve_variables
 from app.guardrails import browser_budget, live_frames
-from app.step_runtime import audit_selector, StepClock, StepRuntime, BASIC, normalize_step, interpolate as strict_interpolate
+from app.step_runtime import (audit_selector, explain_network_error, StepClock, StepRuntime, BASIC,
+                              normalize_step, interpolate as strict_interpolate)
 from app.library_store import playback_url
 
 # Per-step body-text excerpt kept for the run audit and the library scenarios.
 # It is the only per-step work that is not required to replay, so it is the one
 # thing worth switching off when a run must be as cheap as possible.
 RUN_EXCERPT = os.environ.get("TF_RUN_EXCERPT", "1").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _preflight_enabled() -> bool:
+    """Whether a run checks that the first external host resolves before Chromium launches.
+
+    On (default): a DNS-blocked deployment fails a run in milliseconds with a
+    plain-language reason instead of a browser launch plus a goto timeout that
+    ends in one opaque Playwright line. TF_NAVIGATE_PREFLIGHT=0 opts out. Read
+    per call so tests (and one-off diagnostics) can flip it without a reload.
+    """
+    return os.environ.get("TF_NAVIGATE_PREFLIGHT", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
+# The preflight waits this long for the OS resolver before giving the browser a
+# chance anyway: an inconclusive answer must not fail a run that might succeed.
+PREFLIGHT_TIMEOUT_S = float(os.environ.get("TF_NAVIGATE_PREFLIGHT_TIMEOUT", "6"))
+
+# Hosts that never consult a resolver, plus names under IANA special-use /
+# ICANN private-use TLDs (.test, .example, .invalid, .localhost, .internal,
+# .local): a private or synthetic suffix may resolve in split-horizon DNS or
+# never at all, and a failed probe of one must not stop the run - the goto
+# mapping explains an actual failure.
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+_RESERVED_SUFFIXES = (".localhost", ".test", ".example", ".invalid", ".internal", ".local")
+
+
+def _first_external_host(*urls) -> str:
+    """The first URL among these that would need a real DNS lookup, or ''.
+
+    Relative URLs resolve onto this server (playback_url), loopback and
+    IP-literal targets never consult a resolver, and a value that still holds
+    an unresolved template variable has no answerable question to ask.
+    """
+    for raw in urls:
+        if not raw or not isinstance(raw, str):
+            continue
+        text = raw.strip()
+        if "{{" in text:
+            continue
+        url = playback_url(text)
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"}:
+            continue
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in _LOCAL_HOSTS or host.endswith(_RESERVED_SUFFIXES):
+            continue
+        try:
+            ip_address(host)
+        except ValueError:
+            return host
+    return ""
 
 
 # Timeouts for one replayed step. The single-run path uses these defaults; the
@@ -263,6 +318,12 @@ async def replay_step(page, step, variables, budgets=None, runtime=None):
             await page.goto(url, wait_until="domcontentloaded", timeout=navigate_ms)
         except Exception as exc:
             if "Timeout" not in type(exc).__name__ and "Timeout" not in str(exc):
+                # A network-level failure means this deployment cannot reach the
+                # target at all: raise the plain-language reason instead of the
+                # raw "Page.goto: net::ERR_NAME_NOT_RESOLVED at ..." line.
+                reason = explain_network_error(exc, url)
+                if reason:
+                    raise RuntimeError(reason) from exc
                 raise
             current = getattr(page, "url", None) or ""
             if current and current != "about:blank":
@@ -590,6 +651,40 @@ async def execute_run(run_id, on_event, on_frame=None, display_window=True, view
             )
             await on_event({"type": "done", "status": status, "error": error_text})
             return
+
+        # DNS preflight, before any Chromium launches: resolve the first host a
+        # navigate step will actually need. A deployment whose network cannot
+        # resolve external names (sandboxed demo, VPN without split DNS,
+        # firewall) used to pay a full browser launch and a goto timeout for a
+        # run that was never going to start; now it fails in milliseconds with
+        # the reason. An inconclusive probe (timeout) never fails the run - the
+        # navigation itself and explain_network_error remain the last word.
+        if _preflight_enabled():
+            first_navigate = next((step.get("value") for step in steps if step.get("action") == "navigate"), "")
+            host = _first_external_host(start_url, first_navigate)
+            if host:
+                try:
+                    await asyncio.wait_for(
+                        asyncio.get_running_loop().getaddrinfo(host, 443), timeout=PREFLIGHT_TIMEOUT_S)
+                except socket.gaierror as exc:
+                    detail = str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__
+                    status = "error"
+                    error_text = (
+                        f"This deployment cannot resolve '{host}' (DNS lookup failed: {detail}), so the run "
+                        "stopped before the browser launched. The site may be down, or this instance's network "
+                        "blocks external DNS. Same-origin fixture URLs such as /demo.html always work; for "
+                        "external sites, run TestForge where outbound DNS is allowed."
+                    )
+                    _audit(trail, "run_finished", {"status": status, "steps": len(steps),
+                                                   "error": "dns_preflight_failed"})
+                    _save(run_id, status=status, rog_monitor_log=error_text,
+                          finished_at=datetime.datetime.utcnow(), execution_log=[])
+                    await on_event({"type": "done", "status": status, "error": error_text})
+                    return
+                except OSError:
+                    # Resolver unreachable or too slow: inconclusive, so let the
+                    # browser try - the navigation's own error mapping decides.
+                    pass
 
         frame_state = {"order": None, "step_index": None, "label": None}
 

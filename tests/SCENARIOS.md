@@ -66,6 +66,10 @@ Workflow regressions: `UT-FLOW-01` asserts consecutive identical actions collaps
 | UT-BRW-03 | Install hint | A Playwright "executable doesn't exist" error becomes the `playwright install chromium` message, without the internal path. |
 | UT-BRW-04 | Video override | A stand-in binary disables Playwright video so a video failure cannot fail the run. |
 | UT-BRW-05 | Extra Chromium flags | `TF_CHROMIUM_ARGS` is appended to the launch arguments and is empty by default; the extra flag reaches only the browser process. |
+| UT-BRW-06 | DNS-over-HTTPS opt-in | `TF_BROWSER_DOH=1` adds the Chromium secure-DoH arguments (Cloudflare template by default); the flags stay absent unless asked for, and `TF_BROWSER_DOH_TEMPLATES` relocates the resolver. |
+| UT-NET-01 | Blocked resolver probe | `GET /api/net/status` reports `external_dns: false` with the resolver's reason when `getaddrinfo` fails, and caches the result so the probe runs once per TTL. |
+| UT-NET-02 | Inconclusive probe | A DNS probe that times out reports `external_dns: null` ("timed out") instead of a false "broken" verdict. |
+| UT-NET-03 | Working resolver probe | A successful resolution reports `external_dns: true` with no detail. |
 | UT-SEC-01 | Credential redaction | `postgresql://user:password@host/db` loses the password before it can reach the UI. |
 | UT-SEC-02 | Configuration surfaces carry no token | `describe()`, `status()` and both `publish_outcome()` payloads serialize without the token even when `TF_GITHUB_TOKEN` is configured and working. |
 | UT-SEC-03 | Hostile GitHub errors are scrubbed at the transport | An HTTP error body or URL error quoting the `Authorization` header, the live token, or an unknown `github_pat_…` becomes `***` before `GitHubAPIError` leaves `request()`. |
@@ -101,6 +105,10 @@ Workflow regressions: `UT-FLOW-01` asserts consecutive identical actions collaps
 | UT-REP-09 | Navigate without a URL | Raises before `goto`. |
 | UT-REP-10 | Relative navigate URL | `/demo.html` is opened on `127.0.0.1:$PORT`. `http://127.0.0.1:3000/app` is not rewritten. |
 | UT-REP-11 | Resilient replay navigation | A `navigate` step whose page already committed recovers cleanly when `domcontentloaded` times out on heavy external pages. |
+| UT-REP-12 | Navigate network failure explained | A `Page.goto: net::ERR_NAME_NOT_RESOLVED at https://www.kroger.com/` failure becomes a one-line plain-language reason (`Could not reach 'www.kroger.com': …`) that names the site, keeps the net:: code visible, and drops the raw Playwright line. |
+| UT-REP-13 | Non-network navigate errors unchanged | A `Page.goto` failure without a `net::` code keeps its original message. |
+| UT-REP-14 | Step-runtime goto mapping | The StepRuntime/exported `_goto_resilient` path explains network failures exactly like the single-run executor. |
+| UT-REC-01 | Recorder warns on an unreachable start URL | When the recorder's initial goto fails at the network level, the session stays live, broadcasts a `warning`, and stores the plain-language reason; it does not turn into a session error. |
 | UT-LIB-01 | Create a project | `project.json` is written and the list comes from that file. Publish is off in unit tests. |
 | UT-LIB-02 | Database-only project | A row that is not in `library/` is not listed, and materialize removes it. |
 | UT-LIB-03 | Create a recording | `recording.json` and `resources/Jenkinsfile` are written. |
@@ -126,6 +134,10 @@ Workflow regressions: `UT-FLOW-01` asserts consecutive identical actions collaps
 | UT-RUN-09 | Live frames stay synchronized to execution | With a viewer attached, a live JPEG is streamed during a slow step, tagged with its step index/order, and the exact post-step image arrives before that step's completion event. |
 | UT-RUN-10 | Toggle the active run's live window | The Runs-tab switch can enable/disable preview for a queued or running single recording without requeueing it; finished and batch runs remain unchanged. |
 | UT-RUN-11 | Runs monitor stays discoverable | The live-window switch and compact browser/step monitor appear before queue hygiene and batch controls; step/frame labels make synchronization visible. |
+| UT-RUN-12 | DNS preflight fails the run early | A recording whose first navigate target cannot be resolved fails `error` in milliseconds with `cannot resolve '…'` in the monitor log and a `fixture` pointer, before any browser launches. |
+| UT-RUN-13 | Preflight skips local and reserved hosts | Loopback, IP literals, template URLs and special-use names (`fixture.test`, `.internal`, `.local`) are never probed: the run reaches the browser even with a failing resolver. |
+| UT-RUN-14 | Preflight can be switched off | `TF_NAVIGATE_PREFLIGHT=0` skips the DNS check entirely and launches the browser as before. |
+| UT-RUN-15 | Network failure at goto is explained in the run log | With a working preflight but a `net::ERR_NAME_NOT_RESOLVED` goto, the run fails with `Could not reach 'www.kroger.com': …` in the step entry and the final event. |
 | UT-SAVE-01 | Slow export on save | `stop()` returns cleanly when the debounced export outlives its flush budget, the browser is closed, and the export is left to finish rather than cancelled mid-write. This is the regression that raised `AttributeError: 'NoneType' object has no attribute 'cancel'`. |
 | UT-SAVE-02 | Export raises on save | `stop()` still closes the browser and records the failure in the session save log. |
 | UT-PUB-01 | Disabled publishing promises no retry | `publish_outcome(False)` returns `publish_state=local-only`, `retry_scheduled=false`, `retry_in_seconds=null`, and a message that says publishing is disabled. This is the regression where the record tab showed "GitHub push will retry in 1 minute: GitHub publishing is disabled". |

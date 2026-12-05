@@ -26,7 +26,7 @@ from app.guardrails import browser_budget
 from app.db import (RecordingStep, SessionLocal, resolve_variables, interpolate,
                     Variable, VAR_REGEX, fit_text, repair_schema)
 from app import library_store
-from app.step_runtime import StepRuntime, normalize_step
+from app.step_runtime import StepRuntime, normalize_step, explain_network_error
 
 # Element under the click, plus a CSS selector stable enough to replay.
 _ELEMENT_JS = """
@@ -185,6 +185,10 @@ class RecorderSession:
         self.seq = start_seq
         self.status = "starting"
         self.error = None
+        # A non-fatal reason the start URL never opened (DNS blocked, site cut).
+        # The session stays live so the visitor can still record against a
+        # same-origin fixture; the dashboard shows this instead of a blank frame.
+        self.warning = None
         self.current_url = start_url
         self.latest_jpeg = None
         self.listeners = []
@@ -243,8 +247,16 @@ class RecorderSession:
                     # waiting on slow synchronous scripts or trackers.
                     pass
         except Exception as exc:
+            friendly = explain_network_error(exc, url)
             logger.warning("RECORDER GOTO PARTIAL/TIMEOUT %s %s: %s", self.recording_id, url, exc)
             self._save_logs.append(f"{time.time()}: initial goto partial/timeout: {exc}")
+            if friendly:
+                # The visitor would otherwise stare at a blank preview: keep the
+                # session live (a same-origin fixture still records fine) but
+                # say why the start URL never opened.
+                self.warning = friendly
+                self._save_logs.append(f"{time.time()}: {friendly}")
+                await self._broadcast({"type": "warning", "message": friendly})
             if hasattr(self.page, "evaluate"):
                 try:
                     await asyncio.wait_for(

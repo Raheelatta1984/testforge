@@ -62,7 +62,21 @@ function DemoFrame({ src, title, height = 320 }) {
 }
 
 function LearningSitesPanel({ onUse }) {
-  return e('div', { className: 'grid grid-cols-1 md:grid-cols-3 gap-3' },
+  // Ask once whether this instance can resolve external names at all. On a
+  // network without outbound DNS (sandboxed preview, VPN without split DNS) a
+  // learning-site recording fails with a network error; say so BEFORE someone
+  // records one. An inconclusive probe (null) warns about nothing.
+  const [externalDns, setExternalDns] = useState(undefined);
+  useEffect(() => {
+    let gone = false;
+    API.get('/api/net/status').then(data => { if (!gone) setExternalDns(data.external_dns); }).catch(() => {});
+    return () => { gone = true; };
+  }, []);
+  const blocked = externalDns === false;
+  return e('div', { className: 'space-y-3' },
+    blocked && e('p', { role: 'alert', className: 'text-[11px] px-3 py-2 rounded-xl border bg-amber-950/40 border-amber-800/40 text-amber-200' },
+      '⚠ This instance cannot currently resolve external site names (DNS lookup failed). Recording these learning sites will fail with a network error until its network allows outbound DNS. The local sample app (/demo.html) and built-in fixtures work fine.'),
+    e('div', { className: 'grid grid-cols-1 md:grid-cols-3 gap-3' },
     DEMO_SITE_CATEGORIES.map(category => e('section', {
       key: category, className: 'bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2'
     },
@@ -72,9 +86,10 @@ function LearningSitesPanel({ onUse }) {
           e('div', { className: 'min-w-0' },
             e('a', { href: site.url, target: '_blank', rel: 'noopener noreferrer',
               className: 'text-xs font-bold text-indigo-300 underline' }, site.name),
-            e('p', { className: 'text-[10px] text-slate-500 break-all' }, site.url)),
+            e('p', { className: 'text-[10px] text-slate-500 break-all' }, site.url),
+            blocked && e('p', { className: 'text-[10px] text-amber-300' }, 'unreachable from this instance')),
           e('button', { type: 'button', className: 'key-btn shrink-0', onClick: () => onUse(site),
-            title: `Use ${site.name} as the AI recording start URL` }, 'USE IN AI RECORDING'))))));
+            title: `Use ${site.name} as the AI recording start URL` }, 'USE IN AI RECORDING')))))));
 }
 
 function DemoTab({ project, setActiveProject, setTab, liveWindow, onRun }) {

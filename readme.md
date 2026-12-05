@@ -27,6 +27,15 @@ The demo runs without `ANTHROPIC_API_KEY` (built-in `DEMO_MODE`, no paid AI
 calls) and without `TF_GITHUB_REPO`/`TF_GITHUB_TOKEN` (publishing disabled, so
 a visitor's SAVE can never push to this repository).
 
+**If recording a learning site fails with `Page.goto: net::ERR_NAME_NOT_RESOLVED`**,
+that deployment's network cannot resolve external DNS names (the failure is
+environmental, not the site). Runs fail fast with a plain-language reason, the
+recorder shows a warning instead of a blank preview, the Demo tab marks the
+external sites unreachable via `GET /api/net/status`, and
+`TF_BROWSER_DOH=1` can switch Chromium to DNS-over-HTTPS when only port 53 is
+blocked. Same-origin targets (`/demo.html`, the built-in fixtures) always work.
+Details and the operator playbook: [`docs/demo-deployment-guide.md`](docs/demo-deployment-guide.md).
+
 - **Database:** Permanently stored in Neon PostgreSQL / SQLite (Configured in config.py).
 - **Architecture:** 19-tab persistent dashboard (optimized for Android 12) with visible, horizontally scrollable tab names and accessible labels.
 - **Demo tab:** guided walkthrough over the built-in sample app and five synthetic fixtures, plus optional public shopping/grocery/fashion learning URLs.
@@ -255,6 +264,12 @@ Two honesty fixes shipped with them. The Docker image now ships the paths the ev
 | `TF_OLLAMA_MODEL` | `llama3.1` | Ollama model used for QA agent insights. |
 | `TF_EXPLORER_BROWSER` | `0` | `1` runs the explorer in rendered-browser mode (console, page errors, failed requests). `0` is the standard-library HTTP mode. |
 | `TF_EXPLORER_ALLOW_PRIVATE` | `0` | `1` allows scanning loopback/private addresses. Keep `0` on any shared instance: otherwise the explorer is an SSRF path. |
+| `TF_NAVIGATE_PREFLIGHT` | `1` | `0` disables the run-start DNS check that fails an unresolvable first navigate target in milliseconds instead of after a browser launch. |
+| `TF_NAVIGATE_PREFLIGHT_TIMEOUT` | `6` | Seconds the preflight waits before treating the probe as inconclusive and launching anyway. |
+| `TF_BROWSER_DOH` | unset | `1` switches Chromium to secure DNS-over-HTTPS (`--dns-over-https-mode=secure`) for networks that block port 53 but allow outbound HTTPS. |
+| `TF_BROWSER_DOH_TEMPLATES` | `https://cloudflare-dns.com/dns-query` | Chromium DoH template URL used when `TF_BROWSER_DOH=1`. |
+| `TF_NET_PROBE_HOST` | `example.com` | Host `GET /api/net/status` resolves to report whether external DNS works. |
+| `TF_NET_PROBE_TTL_S` | `300` | Seconds the `/api/net/status` result is cached. |
 
 ## Testing
 The harness runs the unit suite and the library scenarios. Library scenarios are the recordings and projects in `library/`, executed through the same recorder and runner the dashboard uses. From the repository root:

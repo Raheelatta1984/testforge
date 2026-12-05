@@ -135,7 +135,64 @@ After the first deploy:
       `403` with `"demo_expired": true` and the login page shows **Demo time
       limit reached**; after the 10-minute cool-down a refresh works again.
 
-## 5. Free-tier behaviour to expect
+## 5. Troubleshooting: recording external sites fails with `net::ERR_NAME_NOT_RESOLVED`
+
+A visitor recording one of the learning sites (kroger.com, amazon.com, …) can
+see the replay fail on the first step with:
+
+```
+Page.goto: net::ERR_NAME_NOT_RESOLVED at https://www.kroger.com/
+```
+
+`ERR_NAME_NOT_RESOLVED` is a DNS failure raised by the browser inside the
+service container — it happens before any HTTP request, so bot protection and
+site outages are not the cause. The deployment's network cannot resolve
+external names. This occurs on sandboxed or restricted networks (no outbound
+UDP/TCP port 53), some VPN/corporate egress policies, and platform resolver
+outages. TestForge now handles it in four layers:
+
+- **Run preflight.** `execute_run` resolves the first external navigate target
+  with the OS resolver before Chromium launches. A run against an unresolvable
+  host fails in milliseconds with a plain-language reason
+  (`This deployment cannot resolve 'www.kroger.com' …`) instead of paying a
+  browser launch plus a goto timeout. Loopback, IP literals, template
+  variables, and IANA special-use names (`.test`, `.example`, `.invalid`,
+  `.localhost`, `.internal`, `.local`) are never probed. An inconclusive probe
+  (resolver timeout) lets the run proceed. `TF_NAVIGATE_PREFLIGHT=0` opts out;
+  `TF_NAVIGATE_PREFLIGHT_TIMEOUT` tunes the probe (default 6 s).
+- **Plain-language step errors.** When a navigation fails with a Chromium
+  `net::` code anyway (`ERR_NAME_NOT_RESOLVED`, `ERR_CONNECTION_RESET`,
+  `ERR_CONNECTION_TIMED_OUT`, …), the run log, batch log and recorder show
+  `Could not reach 'www.kroger.com': … (net::ERR_NAME_NOT_RESOLVED).` with the
+  underlying code kept visible and one line of guidance; the raw
+  `Page.goto:` line never reaches the log.
+- **Live-recorder warning.** When the recorder's start URL cannot open, the
+  session stays live (a same-origin fixture still records fine) and
+  `GET /api/recordings/{id}/session` carries a `warning`; the recorder UI shows
+  it next to the preview instead of a silent blank frame.
+- **Dashboard probe.** `GET /api/net/status` reports whether this instance can
+  resolve external names (cached 5 min; probe host `TF_NET_PROBE_HOST`,
+  default `example.com`). The Demo tab's learning-sites panel calls it once and
+  marks every external site **unreachable from this instance** when DNS is
+  blocked, pointing visitors at the built-in fixtures.
+
+What to do about it, in order:
+
+1. Confirm with `GET /api/net/status` (`"external_dns": false` means the
+   instance cannot resolve external names; `null` means the probe timed out).
+2. Point reviewers at the deterministic same-origin targets — `/demo.html` and
+   the built-in fixtures (`/erp-demo.html`, `/mobile-zebra-demo.html`, …) —
+   which need no DNS at all.
+3. If the network allows outbound HTTPS but blocks port 53, set
+   `TF_BROWSER_DOH=1` (optionally `TF_BROWSER_DOH_TEMPLATES`, a Chromium DoH
+   template URL — Cloudflare by default) so Chromium resolves through
+   DNS-over-HTTPS. This changes which resolver answers every lookup, so test
+   it before shipping.
+4. On Render, if `/api/net/status` flips to `false` while the region's status
+   page is healthy, redeploy or move the service to another region — the
+   container's resolver path is what is broken.
+
+## 6. Free-tier behaviour to expect
 
 - **Cold start:** after ~15 minutes idle the instance sleeps; the first visit
   takes 30–60 s while it wakes. Subsequent visits are fast.
@@ -149,7 +206,7 @@ After the first deploy:
 - **Cost:** the demo fits in Render's free plan. Free instances are billed as
   $0 while they stay within plan limits — check your dashboard to confirm.
 
-## 6. What the demo deliberately does not do
+## 7. What the demo deliberately does not do
 
 - It never pushes to GitHub (publishing disabled) and never runs paid AI calls.
 - It does not share the production database, tokens or blueprint — changing

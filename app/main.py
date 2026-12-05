@@ -385,6 +385,43 @@ def health():
     }
 
 
+# One process-wide external-DNS probe result, refreshed at most this often.
+# Recording a public learning site on a deployment whose network cannot resolve
+# external names used to end in a raw Playwright error after a full browser
+# launch; this lets the dashboard warn before a visitor records anything.
+NET_PROBE_HOST = os.environ.get("TF_NET_PROBE_HOST", "example.com")
+NET_PROBE_TTL_S = float(os.environ.get("TF_NET_PROBE_TTL_S", "300"))
+NET_PROBE_TIMEOUT_S = float(os.environ.get("TF_NET_PROBE_TIMEOUT_S", "4"))
+_NET_STATUS = {"ok": None, "checked_at": 0.0, "detail": ""}
+
+
+@app.get("/api/net/status")
+@rate_limit
+async def net_status():
+    """Whether this deployment resolves external names right now (cached).
+
+    The probe host is a fixed, neutral name (TF_NET_PROBE_HOST) - this is a
+    capability check, not a resolver for arbitrary hostnames. A timeout counts
+    as inconclusive (``external_dns: null``), not as a failure.
+    """
+    if _NET_STATUS["ok"] is None or time.time() - _NET_STATUS["checked_at"] > NET_PROBE_TTL_S:
+        try:
+            await asyncio.wait_for(
+                asyncio.get_running_loop().getaddrinfo(NET_PROBE_HOST, 443), timeout=NET_PROBE_TIMEOUT_S)
+            _NET_STATUS.update(ok=True, checked_at=time.time(), detail="")
+        except asyncio.TimeoutError:
+            _NET_STATUS.update(ok=None, checked_at=time.time(), detail="DNS probe timed out")
+        except OSError as exc:
+            _NET_STATUS.update(ok=False, checked_at=time.time(),
+                               detail=str(exc).splitlines()[0][:200])
+    return {
+        "external_dns": _NET_STATUS["ok"],
+        "host": NET_PROBE_HOST,
+        "checked_at": _NET_STATUS["checked_at"],
+        "detail": _NET_STATUS["detail"],
+    }
+
+
 @app.get("/api/projects")
 @rate_limit
 def get_projects(fast: bool = True):
@@ -987,15 +1024,17 @@ async def start_recording_session(rid: str, request: Request):
             _PENDING_BROWSER_RECORDINGS.pop(rid, None)
             raise
         _PENDING_BROWSER_RECORDINGS.pop(rid, None)
-    return {"status": session.status, "error": session.error, "url": session.current_url, "optimized": True}
+    return {"status": session.status, "error": session.error, "warning": getattr(session, "warning", None),
+            "url": session.current_url, "optimized": True}
 
 
 @app.get("/api/recordings/{rid}/session")
 def recording_session_status(rid: str):
     session = get_session(rid)
     if session is None:
-        return {"status": "absent", "error": None}
-    return {"status": session.status, "error": session.error, "url": session.current_url, "seq": session.seq, "save_logs": session._save_logs[-3:] if hasattr(session, '_save_logs') else []}
+        return {"status": "absent", "error": None, "warning": None}
+    return {"status": session.status, "error": session.error, "warning": getattr(session, "warning", None),
+            "url": session.current_url, "seq": session.seq, "save_logs": session._save_logs[-3:] if hasattr(session, '_save_logs') else []}
 
 
 @app.get("/api/recordings/{rid}/frame")
