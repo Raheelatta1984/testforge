@@ -106,7 +106,9 @@ Software Testing, CI/CD, Docker, PostgreSQL, Agile/QA processes.
 > ▶ Demo: [DEMO URL]
 > 🔑 Demo token: `TestForge-Demo-2026-Public-Review-01`
 > 📦 Source: https://github.com/Raheelatta1984/testforge
-> Walkthrough: open the **Demo** tab first — guided tour over the built-in sample app.
+> Walkthrough: the public demo shows the quick flow — **Quick Record → Quick
+> Run → Quick Input** (save a value as a global variable/parameter or to a
+> recording) — on a fresh, empty workspace with 10-minute sessions.
 
 (Keeping outbound links in the first comment often performs better than in the
 post body; keep the token in the post body so it is visible without expanding.)
