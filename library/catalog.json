@@ -1,6 +1,44 @@
 {
   "projects": [
     {
+      "id": "qa-sample-app",
+      "name": "TestForge Sample App",
+      "path": "library/projects/qa-sample-app/project.json",
+      "recordings": [
+        {
+          "created_at": "2026-10-10T00:00:01Z",
+          "id": "qa-hello-variable",
+          "name": "Hello variable",
+          "parent_id": null,
+          "path": "library/projects/qa-sample-app/recordings/qa-hello-variable/recording.json",
+          "purpose": "",
+          "resources": [
+            "Jenkinsfile"
+          ],
+          "start_url": "/demo.html",
+          "step_count": 4,
+          "tags": "QA"
+        },
+        {
+          "created_at": "2026-10-10T00:00:00Z",
+          "id": "qa-hello-literal",
+          "name": "Hello literal",
+          "parent_id": null,
+          "path": "library/projects/qa-sample-app/recordings/qa-hello-literal/recording.json",
+          "purpose": "",
+          "resources": [
+            "Jenkinsfile"
+          ],
+          "start_url": "/demo.html",
+          "step_count": 4,
+          "tags": "QA"
+        }
+      ],
+      "variables": [
+        "user"
+      ]
+    },
+    {
       "id": "a8107955-5370-4125-bfc0-813060e10786",
       "name": "D365_UAT_Store_Replen",
       "path": "library/projects/a8107955-5370-4125-bfc0-813060e10786/project.json",
@@ -66,31 +104,6 @@
             "Jenkinsfile",
             "LICENSE",
             "README.md",
-            "azure-devops.csv"
-          ],
-          "start_url": "https://harrisfarm-uat.sandbox.operations.dynamics.com/?cmp=hfm&mi=FUS_StoreReplenTable",
-          "step_count": 0,
-          "tags": ""
-        }
-      ],
-      "variables": []
-    },
-    {
-      "id": "6e6f2be2-b3ee-4194-9cb9-2a3d21e6008e",
-      "name": "Harris Farm Shopify Website",
-      "path": "library/projects/6e6f2be2-b3ee-4194-9cb9-2a3d21e6008e/project.json",
-      "recordings": [
-        {
-          "created_at": "2026-12-05T14:41:39Z",
-          "id": "04b9dce4-475b-4a43-8b0f-5f56a51604c3",
-          "name": "Session 6 Dec 2026 1:41:02 AM google",
-          "parent_id": null,
-          "path": "library/projects/6e6f2be2-b3ee-4194-9cb9-2a3d21e6008e/recordings/04b9dce4-475b-4a43-8b0f-5f56a51604c3/recording.json",
-          "purpose": "",
-          "resources": [
-            "Jenkinsfile",
-            "LICENSE",
-            "README.md",
             "azure-devops.csv",
             "azure-devops.xlsx",
             "jira.csv",
@@ -105,21 +118,27 @@
             "recording.spec.ts",
             "requirements.txt",
             "steps.json",
-            "test_recording.py",
             "testcomplete.csv",
             "testcomplete.xlsx",
-            "testforge_desktop.js",
-            "testforge_desktop.py",
-            "testforge_mobile.js",
-            "testforge_mobile.py",
             "testforge_runtime.js",
-            "testforge_runtime.py",
-            "testforge_speed.py"
+            "testforge_runtime.py"
           ],
-          "start_url": "http://www.google.com.au",
+          "start_url": "https://harrisfarm-uat.sandbox.operations.dynamics.com/?cmp=hfm&mi=FUS_StoreReplenTable",
           "step_count": 0,
           "tags": ""
-        },
+        }
+      ],
+      "variables": [
+        "D365_Login_ID",
+        "D365_login_Pass",
+        "filterfield_gridheader_num"
+      ]
+    },
+    {
+      "id": "6e6f2be2-b3ee-4194-9cb9-2a3d21e6008e",
+      "name": "Harris Farm Shopify Website",
+      "path": "library/projects/6e6f2be2-b3ee-4194-9cb9-2a3d21e6008e/project.json",
+      "recordings": [
         {
           "created_at": "2026-10-28T05:48:44Z",
           "id": "5d8b674f-2cf5-46e6-aba4-db9e6801e885",
@@ -175,13 +194,6 @@
       "variables": [
         "name_postcode"
       ]
-    },
-    {
-      "id": "60a685de-38ed-4924-aafb-77f980668f07",
-      "name": "Demo",
-      "path": "library/projects/60a685de-38ed-4924-aafb-77f980668f07/project.json",
-      "recordings": [],
-      "variables": []
     },
     {
       "id": "1c7a86a9-9525-4bd4-b5f0-df360a7b49f1",
