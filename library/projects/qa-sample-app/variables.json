@@ -1,9 +1,0 @@
-[
-  {
-    "category": "General",
-    "id": "qa-user-var",
-    "is_secret": false,
-    "name": "user",
-    "value": "Ada"
-  }
-]
