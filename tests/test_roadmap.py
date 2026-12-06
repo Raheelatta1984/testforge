@@ -3,6 +3,7 @@ execution speed, dataset upload, support matrix, export parity and redaction."""
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -97,6 +98,48 @@ class ErpPackTests(unittest.TestCase):
         mobile = (Path(__file__).parent.parent / 'app/static/mobile-zebra-demo.html').read_text(encoding='utf-8')
         for marker in ('scan_result', 'DataWedge', 'EAN-13', 'GS1-128'):
             self.assertIn(marker, mobile)
+
+    def test_erp_pack_selectors_resolve_on_fixture(self):
+        # Contract: every data-testid selector an ERP/CRM pack's plan targets
+        # must be one the fixture actually creates for that pack. The fixture
+        # sets testids either dynamically from its CFG table or via literal
+        # setAttribute calls, so the complete created set is CFG values plus
+        # every data-testid literal in the HTML.
+        from app.domain_packs import ERP_PACKS, template
+        fixture = (Path(__file__).parent.parent / 'app/static/erp-crm-demo.html').read_text(encoding='utf-8')
+        cfg_block = re.search(r'var CFG=\{(.*?)\};', fixture, re.S).group(1)
+        cfg = {}
+        for m in re.finditer(r"(\w+):\{([^}]*)\}", cfg_block):
+            cfg[m.group(1)] = dict(re.findall(r"(\w+):'([^']*)'", m.group(2)))
+        # Every testid the fixture can create: CFG values + literal testids in HTML
+        # (attribute form data-testid="x" and setAttribute('data-testid','x') form).
+        created = set(re.findall(r'data-testid=["\']([^"\']+)["\']', fixture))
+        created |= set(re.findall(r"data-testid'\s*,\s*['\"]([^'\"]+)['\"]", fixture))
+        for values in cfg.values():
+            created |= set(values.values())
+        for slug in ERP_PACKS:
+            with self.subTest(slug=slug):
+                plan = template(slug)['execution_plan']
+                referenced = self._data_testids_in_plan(plan)
+                missing = {tid for tid in referenced if tid not in created}
+                self.assertFalse(missing, f'{slug} references testids the fixture never creates: {sorted(missing)}')
+
+    @staticmethod
+    def _data_testids_in_plan(node):
+        found = set()
+        if isinstance(node, dict):
+            selector = node.get('selector')
+            if isinstance(selector, dict):
+                primary = selector.get('primary', '')
+                m = re.search(r'data-testid="([^"]+)"', primary) if isinstance(primary, str) else None
+                if m:
+                    found.add(m.group(1))
+            for value in node.values():
+                found |= ErpPackTests._data_testids_in_plan(value)
+        elif isinstance(node, list):
+            for value in node:
+                found |= ErpPackTests._data_testids_in_plan(value)
+        return found
 
     def test_packs_api_serves_erp_demo_urls(self):
         with TestClient(app) as client:
