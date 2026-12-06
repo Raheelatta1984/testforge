@@ -1,0 +1,10 @@
+pipeline {
+  agent any
+  stages {
+    stage('Replay') {
+      steps {
+        sh 'python -m tests.harness --require-browser'
+      }
+    }
+  }
+}
