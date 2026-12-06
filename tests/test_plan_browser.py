@@ -17,7 +17,7 @@ ensure_test_env()
 from tests.test_browser_features import Handler, HTML
 from app.browser import launch_kwargs
 from app.plan_runtime import run_plan
-from app.domain_packs import PACKS, template
+from app.domain_packs import PACKS, ERP_PACKS, template
 from app import library_store
 from app.db import Batch, Recording, Run, SessionLocal
 from app.main import app
@@ -29,6 +29,10 @@ class PlanHandler(Handler):
     def do_GET(self):
         if self.path.startswith('/domain-demo.html'):
             body=Path('app/static/domain-demo.html').read_bytes()
+        elif self.path.startswith('/erp-crm-demo.html'):
+            # The ERP/CRM packs (incl. ms_dynamics_fo) render from this single
+            # fixture; oracle nests relative iframes that resolve back here.
+            body=Path('app/static/erp-crm-demo.html').read_bytes()
         else:
             body=HTML.replace(b'</body>', b'<p id="auth"></p><script>document.querySelector("#auth").textContent=document.cookie;</script></body>')
         if self.path.startswith('/flaky'):
@@ -141,6 +145,20 @@ class PlanBrowser(unittest.TestCase):
             with self.subTest(slug=slug), tempfile.TemporaryDirectory() as folder:
                 plan=template(slug)['execution_plan'];plan['variables']={'demo_url':self.base+'/domain-demo.html'}
                 result=asyncio.run(run_plan(plan,{},folder,chromium_options=launch_kwargs()))
+                self.assertEqual(result['status'],'passed',result)
+                self.assertEqual(result['total'],2)
+
+    def test_BR_PLAN_05_all_erp_crm_domain_packs(self):
+        # End-to-end execution of every enterprise pack (incl. ms_dynamics_fo)
+        # against the deterministic /erp-crm-demo.html fixture. Credentials are
+        # environment references only; the fixture accepts any non-empty pair.
+        creds={'TF_SECRET_ERP_USERNAME':'qa-user','TF_SECRET_ERP_PASSWORD':'qa-pass'}
+        for slug in ERP_PACKS:
+            with self.subTest(slug=slug), tempfile.TemporaryDirectory() as folder:
+                plan=template(slug)['execution_plan']
+                plan['variables']={'demo_url':self.base+'/erp-crm-demo.html',**plan['variables']}
+                with patch.dict(os.environ,creds):
+                    result=asyncio.run(run_plan(plan,{},folder,chromium_options=launch_kwargs()))
                 self.assertEqual(result['status'],'passed',result)
                 self.assertEqual(result['total'],2)
 
