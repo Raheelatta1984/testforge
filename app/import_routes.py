@@ -137,6 +137,14 @@ async def _exclusive(work, *args):
             raise HTTPException(422, str(exc)) from exc
 
 
+@router.post("/api/imports/project-archive")
+async def project_archive(request: Request):
+    """Inventory a bounded ZIP and statically validate supported step tables."""
+    from app.project_migration import MAX_ARCHIVE, inspect_archive
+    data = await bounded_body(request, MAX_ARCHIVE)
+    return await _exclusive(inspect_archive, data)
+
+
 @router.get("/api/imports/formats")
 def formats():
     from app import ai_onboarding

@@ -4296,7 +4296,7 @@ class FrontendBootTests(unittest.TestCase):
 
     STATIC = ROOT / "app" / "static"
     COMPONENT_FILES = ("tf-settings.js", "variable-review.js", "settings-components.js", "import-components.js",
-                       "scenario-components.js", "demo-components.js", "future-components.js",
+                       "migration-components.js", "scenario-components.js", "demo-components.js", "future-components.js",
                        "desktop-install-components.js", "devdeploy-components.js", "qa-agents-components.js",
                        "market-components.js")
     # Allocations that are never Object.is-stable, so returning one from a
