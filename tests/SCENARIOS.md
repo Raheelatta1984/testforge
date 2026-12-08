@@ -214,11 +214,11 @@ Schema drift (`UT-DB-*`) covers a database that disagrees with the model: a labe
 
 ## QA agent hub
 
-The QA agent hub (`app/qa_agents/`, dashboard tab "QA Agents") runs nine deterministic agents on pasted input or on stored runs, recordings and projects. Its checks live in `QAAgentHubTests` and cover the agents, the optional AI layer, the routes and the dashboard wiring.
+The QA agent hub (`app/qa_agents/`, dashboard tab "QA Agents") runs ten deterministic agents on pasted input or on stored runs, recordings and projects. Its checks live in `QAAgentHubTests` and cover the agents, the optional AI layer, the routes and the dashboard wiring.
 
 | ID | Scenario | Expected result |
 | --- | --- | --- |
-| UT-AGT-01 | Catalogue and routes | `GET /api/agents` lists the nine agents in order and the four `/api/agents` routes are mounted on the app. |
+| UT-AGT-01 | Catalogue and routes | `GET /api/agents` lists the ten agents in order and the four `/api/agents` routes are mounted on the app. |
 | UT-AGT-02 | Every sample runs on rules | Each agent's built-in sample returns the common envelope (`engine` = `rules`, `ai_insights` = `[]`, AI not used) with no network call. |
 | UT-AGT-03 | Requirement review wording | Vague terms, open questions and performance wording without a number are flagged; empty text is rejected with a 400-class error. |
 | UT-AGT-04 | Test case generation | Numeric limits yield boundary cases at min-1, min, max and max+1; a criterion without "required" does not create empty-value cases for its field; the score is `None`. |
@@ -240,6 +240,7 @@ The QA agent hub (`app/qa_agents/`, dashboard tab "QA Agents") runs nine determi
 | UT-AGT-20 | Local model failures and switches | An unreachable or malformed local model leaves the rules result complete and records why; `TF_AGENT_AI=0` turns AI off; an unknown provider is reported; with only a cloud key the provider is Anthropic. |
 | UT-AGT-21 | MCP protocol and tools | The MCP handler answers initialize, ping, tools/list and tools/call; tools are read-only; notifications get no reply; batches work; unknown methods, bad arguments and wrong sources come back as JSON-RPC or tool errors. |
 | UT-AGT-22 | MCP stdio transport | The stdio server writes only protocol lines to stdout (the app's boot banner goes to stderr) and answers a non-JSON line with a parse error; importing the agent package does not import the app. |
+| UT-AGT-23 | Test Execution Reporting | Sample input combines execution results, defect status and testing progress into one Markdown report (progress denominator `total_tests`, from the project library for a stored source); verdict on track / at risk / blocked / no data; no executed runs gives no data; rules mode makes no network call. |
 
 ## Dev & Deploy kit and desktop application installation
 

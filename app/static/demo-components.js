@@ -49,6 +49,141 @@ function VoiceDemo() {
     text && e('button', { type: 'button', className: 'key-btn', onClick: () => setText('') }, 'CLEAR'));
 }
 
+/* The ten QA agents shipped in this build, listed with what each one does,
+   what to paste in, what it returns and the honest limits. Statuses describe
+   the shipped rules engine and its tests (app/qa_agents/), never the roadmap. */
+const QA_AGENT_MATRIX = [
+  { n: 1, asked: 'Requirement Review Agent', askedFor: 'Missing acceptance criteria, edge cases and unclear requirements in user stories.',
+    forge: 'Requirement Review', qaAgent: true, status: 'built',
+    note: 'Vague terms, open questions, missing acceptance criteria, cost words without a number, sensitive behaviour without security rules, missing error and edge-case handling. Runs fully offline.' },
+  { n: 2, asked: 'Test Case Generation Agent', askedFor: 'Positive, negative, boundary and integration scenarios from requirements.',
+    forge: 'Test Case Generation', qaAgent: true, status: 'built',
+    note: 'Positive, negative and boundary cases per criterion, with real boundary arithmetic (min-1 / min / max / max+1), a Jira-ready CSV and a Gherkin feature file. Integration cases appear only when the criteria describe them — there is no separate integration-case synthesis.' },
+  { n: 3, asked: 'API Contract Agent', askedFor: 'Request validations, negative test cases and schema checks from API specifications.',
+    forge: 'API Contract', qaAgent: true, status: 'built',
+    note: 'OpenAPI 3 and Swagger 2 (JSON or YAML): missing security schemes, missing error responses, sensitive fields such as passwords in schemas, missing operationIds — plus drafted contract tests with unique IDs.' },
+  { n: 4, asked: 'Automation Code Review Agent', askedFor: 'Hardcoded data, weak assertions, unstable locators, fixed waits and duplicate code.',
+    forge: 'Automation Code Review', qaAgent: true, status: 'built',
+    note: 'Unstable locators (absolute XPath, numeric indexes, nth-child, CSS-in-JS hashes), hard-coded sleeps, hard-coded URLs, credential literals and weak or missing assertions. Duplicate-code detection is not one of its rules.' },
+  { n: 5, asked: 'Failure Analysis Agent', askedFor: 'Classify failures as application defects, automation issues, test data problems or environment failures.',
+    forge: 'Failure Triage', qaAgent: true, status: 'built',
+    note: 'Classifies each failure as product, automation, data or environment — with a confidence score, the signals behind the call, and whether the runner’s own retry bucket agreed. Works on a run or pasted errors.' },
+  { n: 6, asked: 'Flaky Test Analysis Agent', askedFor: 'Frequently failing tests, failure patterns and potential root causes from run history.',
+    forge: 'Flaky Test Analysis', qaAgent: true, status: 'built',
+    note: 'Verdict (stable / flaky / intermittent / clustered / consistently failing), flip rate, timing ratio, the errors that repeat, time-of-day patterns, and likely causes with fixes.' },
+  { n: 7, asked: 'Defect Drafting Agent', askedFor: 'Logs, screenshots and API responses converted into structured bug reports with clear reproduction steps.',
+    forge: 'Defect Drafting', qaAgent: true, status: 'built',
+    note: 'Failed run → defect draft: Markdown, Jira wiki markup and a Jira CSV row; severity from the reporter or inferred (HTTP 500 ⇒ critical); log excerpt with tokens and e-mail addresses scrubbed; evidence filenames attached.' },
+  { n: 8, asked: 'Regression Test Selection Agent', askedFor: 'Changed code, affected modules and historical defects analysed to recommend relevant regression cases.',
+    forge: 'Regression Selection', qaAgent: true, status: 'built',
+    note: 'Changed files (and an optional diff) matched against each test’s name, start URL, tags and step labels — smoke / critical / p1 / always-tagged tests always run. Emits the POST /api/runs/batch payload. Defect history is not a ranking signal yet.' },
+  { n: 9, asked: 'Test Execution Reporting Agent', askedFor: 'Execution results, defect status and testing progress combined into clear and concise QA reports.',
+    forge: 'Test Execution Reporting', qaAgent: true, status: 'built',
+    note: 'Combines execution results (latest run per test, pass rate, failures and flaky tests), defect status (open defects by severity, product-class failures) and testing progress (suite coverage) into one concise Markdown QA report. Run on a pasted window or on a stored project, where the library’s recording count is the progress denominator.' },
+  { n: 10, asked: 'Release Quality Analysis Agent', askedFor: 'Test results, unresolved defects and known risks analysed to prepare release-readiness reports.',
+    forge: 'Release Summary', qaAgent: true, status: 'built',
+    note: 'GO / CONDITIONAL GO / NO-GO / INSUFFICIENT EVIDENCE from the latest run per test, known defects and open risks — with the reasons spelled out and a Markdown stakeholder report.' },
+];
+
+/* Capabilities TestForge ships in addition to the ten QA agents. */
+const FORGE_EXTRA_GROUPS = [
+  { group: 'Record & replay', items: [
+    'Built-in browser recorder — live server-side Chromium, click-to-click, no plugin',
+    'Deterministic replay with variables substituted at run time ({{user}})',
+    'Per-step evidence: one low-quality JPEG per step, optional WebM video, trace.zip',
+    'Compare view — step-by-step diff of any two runs; Artifacts gallery; per-run PDF report',
+    'Recording editor — reorder, edit, compress repeated steps, accept or reject healed locators',
+  ]},
+  { group: 'Execution & scale', items: [
+    'Execution plans — ordered recordings sharing one session (login → logout → …)',
+    'Batch execution with retry buckets, transient-error escalation and queue hygiene',
+    'Execution-speed control with a pacing model the timeouts scale against',
+    'Multi-browser replay — Chromium, Firefox and WebKit',
+    'Self-healing locators — role / label / text / test-id / CSS / XPath candidates, human review required',
+  ]},
+  { group: 'AI — optional, rules always first', items: [
+    'Every QA agent’s rules engine works fully offline — nothing leaves this instance',
+    'Optional AI insights via an Anthropic key or a local Ollama model (input stays on your network)',
+    'AI import of existing Playwright / Selenium scripts, budgeted and validated step by step',
+    'Voice input in the browser plus local deterministic text cleanup — no paid API involved',
+  ]},
+  { group: 'Integrations & CI/CD', items: [
+    'Publish to GitHub from the app — git checkout or API mode, with a token-permission check',
+    'tf CI runner, JUnit XML and JSON — GitHub Actions, Jenkins, GitLab and Azure DevOps',
+    'MCP server — the QA agents plus read-only tools for Claude Code and other MCP clients',
+    'Playwright / Selenium / Gherkin / Jenkins exports; in-app Azure DevOps deployment guide',
+  ]},
+  { group: 'Beyond the checklist', items: [
+    'QA Intel — step catalogue, impact analysis (why was this test selected) and a black-box explorer with receipts',
+    'Market position matrix — every Yes claim re-verified by an audit that fails CI when it goes stale',
+    'ERP / CRM packs — Oracle, SAP Fiori, JD Edwards, Dynamics 365 F&O & BC, Odoo, Salesforce (deterministic fixtures)',
+    'Windows desktop apps (WPF / WinForms / C++) and mobile incl. Zebra — simulator-first, live via agent bridge',
+    'Visual regression baselines, accessibility checks (honest WCAG A/AA subset) and a CAPTCHA solver',
+    'Encrypted variables at rest, master setup (region / time zone / language) and a hash-chained audit trail',
+  ]},
+];
+
+function AgentComparisonChip({ text, tone }) {
+  const tones = {
+    good: 'bg-emerald-950 border-emerald-700 text-emerald-200',
+    warn: 'bg-amber-950 border-amber-800 text-amber-200',
+    neutral: 'bg-slate-800 border-slate-700 text-slate-200',
+  };
+  return e('span', { className: 'inline-block text-[10px] font-bold px-2 py-1 rounded border ' + (tones[tone] || tones.neutral) }, text);
+}
+
+function AgentComparisonCard({ setTab }) {
+  const built = QA_AGENT_MATRIX.filter(row => row.status === 'built').length;
+  return e('div', { className: 'bg-slate-900 border border-indigo-800 rounded-2xl p-4 space-y-3' },
+    e('div', { className: 'space-y-2' },
+      e('h3', { className: 'text-sm font-bold text-indigo-300' }, '📊 The ten QA agents — feature & capability matrix'),
+      e('p', { className: 'text-xs text-slate-400' },
+        'TestForge ships ten QA agents. This matrix lists, for each one, its input, what it returns and the honest limits — verified against this repository on 8 Dec 2026. Every agent runs on a deterministic rules engine with no network call; a run from a stored project adds testing progress from the library.'),
+      e('div', { className: 'flex flex-wrap gap-2' },
+        e(AgentComparisonChip, { text: `${built} of 10 built & available`, tone: 'good' }),
+        e(AgentComparisonChip, { text: 'Rules engines run offline — no account or key needed', tone: 'neutral' }),
+        e(AgentComparisonChip, { text: 'Stored project sources included', tone: 'neutral' }))),
+
+    e('div', { className: 'overflow-x-auto border border-slate-800 rounded-lg' },
+      e('table', { className: 'w-full text-[10px]' },
+        e('thead', null,
+          e('tr', { className: 'bg-slate-950 text-slate-400' },
+            ['#', 'What the list asks for', 'In TestForge today', 'Status', 'What to expect'].map(h =>
+              e('th', { key: h, scope: 'col', className: 'text-left p-2' }, h)))),
+        e('tbody', null, QA_AGENT_MATRIX.map(row =>
+          e('tr', { key: row.n, className: 'border-t border-slate-800 align-top' },
+            e('td', { className: 'p-2 font-mono text-slate-500' }, row.n),
+            e('td', { className: 'p-2' },
+              e('div', { className: 'font-bold text-slate-200' }, row.asked),
+              e('p', { className: 'text-slate-500' }, row.askedFor)),
+            e('td', { className: 'p-2' },
+              row.qaAgent
+                ? e('button', { type: 'button', className: 'text-indigo-300 underline font-bold text-left',
+                    title: 'Open the QA Agents tab', onClick: () => setTab('qa-agents') }, row.forge)
+                : e('span', { className: 'text-slate-300' }, row.forge)),
+            e('td', { className: 'p-2' },
+              row.status === 'built'
+                ? e(AgentComparisonChip, { text: '✅ BUILT & AVAILABLE', tone: 'good' })
+                : e(AgentComparisonChip, { text: '⚠️ PARTIAL', tone: 'warn' })),
+            e('td', { className: 'p-2 text-slate-300' }, row.note)))))),
+
+    e('div', { className: 'space-y-2' },
+      e('h4', { className: 'text-xs font-bold uppercase tracking-wide text-slate-300' },
+        '＋ Bonus — already in TestForge, not in the list'),
+      e('div', { className: 'grid grid-cols-1 md:grid-cols-2 gap-3' },
+        FORGE_EXTRA_GROUPS.map(group =>
+          e('section', { key: group.group, className: 'bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1' },
+            e('h5', { className: 'text-[10px] font-bold uppercase tracking-wide text-indigo-300' }, group.group),
+            group.items.map(item => e('p', { key: item, className: 'text-[10px] text-slate-300' }, '• ' + item)))))),
+
+    e('p', { className: 'text-[10px] text-slate-500' },
+      'Statuses reflect the shipped rules engine and its unit tests (see docs/qa-agent-hub.md). ERP/CRM packs and the desktop / mobile runners are deterministic local simulators and authenticated agent bridges, not vendor certifications, real handsets or live tenants; live use needs authorized access. Nothing here is a substitute for reviewing the code before relying on it.'),
+    e('div', { className: 'flex flex-wrap gap-2' },
+      e('button', { type: 'button', className: 'key-btn', onClick: () => setTab('qa-agents') }, 'OPEN QA AGENTS TAB'),
+      e('button', { type: 'button', className: 'key-btn', onClick: () => setTab('market') }, 'OPEN MARKET POSITION TAB'),
+      e('button', { type: 'button', className: 'key-btn', onClick: () => setTab('intel') }, 'OPEN QA INTEL TAB')));
+}
+
 function DemoFrame({ src, title, height = 320 }) {
   const [nonce, setNonce] = useState(0);
   return e('div', { className: 'browser-shell' },
@@ -171,6 +306,10 @@ function DemoTab({ project, setActiveProject, setTab, liveWindow, onRun }) {
 
     error && e('p', { role: 'alert', className: 'text-sm text-red-300' }, error),
     notice && e('p', { role: 'status', className: 'text-sm text-emerald-300' }, notice),
+
+    e(GuideSection, { id: 'demo-agents-comparison', label: 'The ten QA agents · feature & capability matrix',
+      action: 'Skim the table — all ten are built and can be tried in the QA Agents tab.' },
+    e(AgentComparisonCard, { setTab })),
 
     e(GuideSection, { id: 'demo-step1', label: 'Step 1 · pick the sample project',
       action: 'Press USE THE SAMPLE PROJECT — every other tab then works against it.' },

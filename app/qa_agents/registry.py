@@ -1,4 +1,4 @@
-"""The nine QA agents: catalogue, sample inputs and dispatch.
+"""The ten QA agents: catalogue, sample inputs and dispatch.
 
 `COMPARED_WITH` records how each agent relates to what TestForge already did
 before this hub existed, so the dashboard and docs can say plainly what is new,
@@ -6,7 +6,7 @@ what extends an existing feature and what the existing feature still does better
 """
 from __future__ import annotations
 
-from . import ai, api_contract, case_design, code_review, defects, flaky, regression, release, requirements, triage
+from . import ai, api_contract, case_design, code_review, defects, flaky, regression, release, reporting, requirements, triage
 from .common import InputError, as_text
 
 AGENTS = [
@@ -54,6 +54,11 @@ AGENTS = [
         "id": "release-summary", "name": "Release Summary", "icon": "🚦", "input": "release", "sources": ["project"],
         "blurb": "Writes a concise stakeholder report with a go/no-go recommendation from the latest result of every test.",
         "compared_with": "Extends the per-run PDF and JSON reports to a release level. Per-run evidence stays in Runs and Artifacts.",
+    },
+    {
+        "id": "reporting", "name": "Test Execution Reporting", "icon": "📈", "input": "reporting", "sources": ["project"],
+        "blurb": "Combines execution results, defect status and testing progress into one concise QA report with a Markdown body.",
+        "compared_with": "New. Runs, artifacts and release decisions existed separately; this folds them into a single shareable QA report.",
     },
 ]
 BY_ID = {agent["id"]: agent for agent in AGENTS}
@@ -124,6 +129,18 @@ SAMPLES = {
         {"id": "r4", "name": "Search finds products", "tags": [], "start_url": "https://shop.example.test/search",
          "labels": ["Type jacket in search", "Results list appears"]},
     ]},
+    "reporting": {"release": "2.4.1 - regression + smoke", "window": "Oct 2026 sprint", "total_tests": 96,
+        "runs": [
+        {"recording_name": "Login then logout", "status": "passed", "critical": True, "created_at": "2026-10-12T10:00:00Z"},
+        {"recording_name": "Checkout pays with card", "status": "failed", "critical": True,
+         "error": "AssertionError: expected 'Order placed' but received 'Something went wrong' (HTTP 500)",
+         "created_at": "2026-10-12T11:00:00Z"},
+        {"recording_name": "Cart keeps quantity", "status": "passed", "created_at": "2026-10-12T11:30:00Z"},
+        {"recording_name": "Search finds products", "status": "passed", "created_at": "2026-10-12T12:00:00Z"},
+    ], "known_defects": [{"title": "Discount code shows wrong total on mobile", "severity": "major"},
+                        {"title": "Checkout submits twice on double-tap", "severity": "critical"}],
+        "open_risks": ["Payment provider sandbox has intermittent 503s"],
+        "critical_names": ["Login then logout", "Checkout pays with card"]},
     "release-summary": {"release": "2.4.1", "window": "Oct 2026 sprint", "runs": [
         {"recording_name": "Login then logout", "status": "passed", "critical": True, "created_at": "2026-10-12T10:00:00Z"},
         {"recording_name": "Checkout pays with card", "status": "failed", "critical": True,
@@ -197,6 +214,19 @@ def _run(agent_id: str, payload: dict):
             raise InputError("max_tests must be a number") from None
         result = regression.select(tests, diff=diff, changed_files=files, max_tests=max_tests)
         return result, "Changed: " + ", ".join(str(f) for f in files[:50]) + "\n" + diff[:4000]
+    if agent_id == "reporting":
+        runs = payload.get("runs") or []
+        if not isinstance(runs, list):
+            raise InputError("runs must be a list")
+        try:
+            total_tests = int(payload.get("total_tests")) if payload.get("total_tests") not in (None, "") else None
+        except (TypeError, ValueError):
+            raise InputError("total_tests must be a whole number") from None
+        result = reporting.report(runs, release=payload.get("release", ""), window=payload.get("window", ""),
+                                  known_defects=payload.get("known_defects"),
+                                  open_risks=payload.get("open_risks"), total_tests=total_tests,
+                                  critical_names=payload.get("critical_names"))
+        return result, result["artifacts"]["markdown"]
     if agent_id == "release-summary":
         runs = payload.get("runs") or []
         if not isinstance(runs, list):
