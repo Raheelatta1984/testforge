@@ -149,6 +149,18 @@ def regression_payload(project_id: str) -> dict:
     return {"tests": _recording_tests(project_id)}
 
 
+def reporting_payload(db, project_id: str, since: str | None = None, until: str | None = None,
+                      batch_id: str | None = None) -> dict:
+    """The stored project's runs plus the size of its library, for Testing progress."""
+    try:
+        recordings = library_store.list_recordings(project_id)  # raises NotFound for an unknown project
+    except library_store.NotFound:
+        raise SourceNotFound("Project not found") from None
+    payload = release_payload(db, project_id, since, until, batch_id)
+    payload["total_tests"] = len(recordings)
+    return payload
+
+
 def release_payload(db, project_id: str, since: str | None = None, until: str | None = None,
                     batch_id: str | None = None) -> dict:
     try:
@@ -193,6 +205,7 @@ SOURCE_RULES = {
     "flaky": ("recording",),
     "regression": ("project",),
     "release-summary": ("project",),
+    "reporting": ("project",),
 }
 
 
@@ -225,5 +238,8 @@ def build_payload(agent_id: str, source: dict, name: str | None = None) -> dict:
             raise InputError("project_id is required.")
         if agent_id == "regression":
             return regression_payload(project_id)
+        if agent_id == "reporting":
+            return reporting_payload(db, project_id, source.get("since"), source.get("until"),
+                                     source.get("batch_id"))
         return release_payload(db, project_id, source.get("since"), source.get("until"), source.get("batch_id"))
 

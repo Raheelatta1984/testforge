@@ -1,4 +1,4 @@
-"""QA agent hub: nine deterministic QA agents with optional AI insights.
+"""QA agent hub: ten deterministic QA agents with optional AI insights.
 
 See docs/qa-agent-hub.md. `router` (used by app/main.py) is loaded on first access, so
 importing this package alone does not import the application. The MCP server relies on

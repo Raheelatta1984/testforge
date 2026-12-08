@@ -1116,14 +1116,14 @@ class CatalogTests(unittest.TestCase):
 
 
 class QAAgentHubTests(unittest.TestCase):
-    """The QA agent hub: nine agents, the rules engine, the optional AI layer and the routes.
+    """The QA agent hub: ten agents, the rules engine, the optional AI layer and the routes.
 
     The agents are deterministic functions of their input. The AI layer is optional and
     is replaced by a stub here so no test reaches the network.
     """
 
     AGENT_IDS = ("requirements", "test-cases", "api-contract", "code-review", "failure-triage",
-                 "flaky", "defect-drafting", "regression", "release-summary")
+                 "flaky", "defect-drafting", "regression", "release-summary", "reporting")
 
     @classmethod
     def setUpClass(cls):
@@ -1131,7 +1131,7 @@ class QAAgentHubTests(unittest.TestCase):
         from app.main import app
         cls.client = TestClient(app)
 
-    def test_UT_AGT_01_catalogue_lists_the_nine_agents_and_routes(self):
+    def test_UT_AGT_01_catalogue_lists_the_ten_agents_and_routes(self):
         from app.main import app
         from app.qa_agents import registry
 
@@ -1401,6 +1401,11 @@ class QAAgentHubTests(unittest.TestCase):
                                       json={"source": {"type": "project", "project_id": project["id"]},
                                             "input": {"changed_files": ["app/routes/checkout.py"]}})
         self.assertEqual(regression.status_code, 200, regression.text)
+        reporting = self.client.post("/api/agents/reporting/from-source",
+                                     json={"source": {"type": "project", "project_id": project["id"]}})
+        self.assertEqual(reporting.status_code, 200, reporting.text)
+        self.assertIn("markdown", reporting.json()["artifacts"])
+        self.assertEqual(reporting.json()["artifacts"]["progress"]["total_tests"], 1)  # one recording in the project
         self.assertEqual(self.client.post("/api/agents/failure-triage/from-source",
                                           json={"source": {"type": "project", "project_id": project["id"]}}).status_code,
                          400)
@@ -1408,6 +1413,44 @@ class QAAgentHubTests(unittest.TestCase):
                                           json={"source": {"type": "project", "project_id": "no-such"}}).status_code,
                          404)
         self.assertEqual(len(run_ids), 4)
+
+    def test_UT_AGT_23_reporting_combines_results_defects_and_progress_into_one_report(self):
+        from app.qa_agents import registry
+
+        out = registry.run("reporting", registry.sample("reporting"), "rules")
+        self.assertEqual(out["engine"], "rules")
+        self.assertEqual(out["verdict"], "blocked")  # failing critical test + open critical defect
+        artifacts = out["artifacts"]
+        markdown = artifacts["markdown"]
+        for section in ("## Testing progress", "## Execution results", "## Defect status",
+                        "## Open risks", "## Summary", "**Status: BLOCKED**"):
+            self.assertIn(section, markdown)
+        progress = artifacts["progress"]
+        self.assertEqual((progress["total_tests"], progress["executed"], progress["remaining"]), (96, 4, 92))
+        self.assertAlmostEqual(progress["coverage"], round(4 / 96, 3), places=3)
+        self.assertEqual(artifacts["metrics"]["defects_by_severity"], {"major": 1, "critical": 1})
+        self.assertTrue(any(item["critical"] for item in artifacts["failing"]))
+        # Nothing executed -> no data, not a pass.
+        empty = registry.run("reporting", {"runs": [], "total_tests": 10}, "rules")
+        self.assertEqual(empty["verdict"], "no data")
+        self.assertIn("No test was executed", empty["artifacts"]["reasons"][0])
+        # All green with headroom in the suite -> on track.
+        green = registry.run("reporting", {"release": "rc-ok", "total_tests": 2,
+                                           "runs": [{"recording_id": "a", "recording_name": "A",
+                                                     "status": "passed", "created_at": "2026-10-01T10:00:00Z"},
+                                                    {"recording_id": "b", "recording_name": "B",
+                                                     "status": "passed", "created_at": "2026-10-01T11:00:00Z"}]},
+                            "rules")
+        self.assertEqual(green["verdict"], "on track")
+        self.assertEqual(green["artifacts"]["progress"]["remaining"], 0)
+        # A flaky history alone cannot pass the report as clean.
+        flaky = registry.run("reporting", {"runs": [
+            {"recording_id": "f", "recording_name": "F", "status": "passed", "created_at": "2026-10-01T10:00:00Z"},
+            {"recording_id": "f", "recording_name": "F", "status": "failed", "created_at": "2026-10-02T10:00:00Z",
+             "error": "AssertionError: expected 1 but received 2"},
+            {"recording_id": "f", "recording_name": "F", "status": "passed", "created_at": "2026-10-03T10:00:00Z"}]},
+            "rules")
+        self.assertEqual(flaky["verdict"], "at risk")
 
     def test_UT_AGT_15_scrubbing_long_input_stays_linear(self):
         import time
@@ -1612,7 +1655,7 @@ class QAAgentHubTests(unittest.TestCase):
 
         error, text = call("qa_list_agents", {})
         self.assertFalse(error)
-        self.assertEqual(len(json.loads(text)["agents"]), 9)
+        self.assertEqual(len(json.loads(text)["agents"]), 10)
         error, text = call("qa_run_agent", {"agent": "requirements", "input": {"text": "The checkout must be fast."},
                                             "mode": "rules"})
         self.assertFalse(error)

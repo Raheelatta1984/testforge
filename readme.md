@@ -213,7 +213,7 @@ The dashboard also stops polling while its tab is hidden.
 
 ## QA agent hub
 
-The **QA Agents** tab runs nine QA agents: Requirement Review, Test Case Generation, API Contract, Automation Code Review, Failure Triage, Flaky Test Analysis, Defect Drafting, Regression Selection and Release Summary. Paste an input (LOAD SAMPLE fills one in) or run on data already stored here: a run, a recording, or a project. The rules engine always answers and needs no network. With `ANTHROPIC_API_KEY` set, or with `TF_AGENT_AI_PROVIDER=ollama` for a local model that keeps the artifact on your network, one bounded call per run adds short AI insights; it never changes a rule finding. Test Case Generation also returns a Gherkin feature. The agents are available to Claude Code CLI and other MCP clients through `python -m app.qa_agents.mcp_server` (stdio, read-only tools). Endpoints: `GET /api/agents`, `GET /api/agents/{id}/sample`, `POST /api/agents/{id}/run`, `POST /api/agents/{id}/from-source`. Full behaviour, limits, the decision rules, and the comparison with existing functionality are in [`docs/qa-agent-hub.md`](docs/qa-agent-hub.md). Test IDs are `UT-AGT-01` to `UT-AGT-22`.
+The **QA Agents** tab runs ten QA agents: Requirement Review, Test Case Generation, API Contract, Automation Code Review, Failure Triage, Flaky Test Analysis, Defect Drafting, Regression Selection, Release Summary and Test Execution Reporting. Paste an input (LOAD SAMPLE fills one in) or run on data already stored here: a run, a recording, or a project. The rules engine always answers and needs no network. With `ANTHROPIC_API_KEY` set, or with `TF_AGENT_AI_PROVIDER=ollama` for a local model that keeps the artifact on your network, one bounded call per run adds short AI insights; it never changes a rule finding. Test Case Generation also returns a Gherkin feature. The agents are available to Claude Code CLI and other MCP clients through `python -m app.qa_agents.mcp_server` (stdio, read-only tools). Endpoints: `GET /api/agents`, `GET /api/agents/{id}/sample`, `POST /api/agents/{id}/run`, `POST /api/agents/{id}/from-source`. Full behaviour, limits, the decision rules, and the comparison with existing functionality are in [`docs/qa-agent-hub.md`](docs/qa-agent-hub.md). Test IDs are `UT-AGT-01` to `UT-AGT-23`.
 
 ## Market position and the claim audit
 
@@ -325,6 +325,15 @@ opens one or chooses it for an AI recording. Never use a real account, submit an
 3. **Record your own** — shortcuts into the AI Recording and Library tabs. A blank URL opens
    `/demo.html` on the server browser; the public learning URLs can also prefill the recording URL.
 4. **Check the evidence** — shortcuts into Runs and Artifacts.
+
+The tab then carries the **ten QA agents feature & capability matrix**: for each of the ten agents in
+this build — requirement review, test case generation, API contract, code review, failure triage,
+flaky analysis, defect drafting, regression selection, release summary and test execution reporting —
+it lists the input, what the agent returns and the honest limits. All ten are built and available in
+the **QA Agents** tab. The card also lists the capabilities TestForge ships in addition to the ten
+agents (recording, batch execution, locator healing, CI exports, MCP server, ERP/CRM packs,
+market-claim audit, and more), so anyone landing on the demo can see exactly what the solution
+covers.
 
 The sample app and chosen domain fixture are also embedded in the tab, rendered by *your* browser so
 you can see what the steps do. That costs the service nothing: no server-side browser, no screencast

@@ -13,7 +13,7 @@ Register it with Claude Code CLI:
 
 Tools (all read-only; they never start a browser or change stored data):
 
-    qa_list_agents      the nine agents and the AI provider status
+    qa_list_agents      the ten agents and the AI provider status
     qa_get_sample       an agent's example input
     qa_run_agent        run an agent on input you supply
     qa_run_from_source  run an agent on a stored run, recording or project
@@ -36,8 +36,8 @@ DEFAULT_PROTOCOL = "2024-11-05"
 SERVER_INFO = {"name": "testforge-qa-agents", "version": "1.0.0"}
 INSTRUCTIONS = (
     "QA agents for TestForge: requirement review, test case and Gherkin generation, API contract review, "
-    "automation code review, failure triage, flaky test analysis, defect drafting, regression selection and "
-    "release decisions. Results are advisory. Use mode 'rules' to keep everything on this machine; 'auto' "
+    "automation code review, failure triage, flaky test analysis, defect drafting, regression selection, "
+    "release decisions and combined execution reports. Results are advisory. Use mode 'rules' to keep everything on this machine; 'auto' "
     "adds AI insights through the provider the server is configured for. The market_*, resolve_step, "
     "step_search and impact_analysis tools are read-only and answer from this instance's audited data and "
     "stored library, so an AI client does not have to paste the whole catalogue into the prompt."
@@ -93,7 +93,7 @@ def _tools(agent_ids: list[str]) -> list[dict]:
          "annotations": read_only},
         {"name": "qa_run_from_source",
          "description": ("Run a QA agent on data already stored in TestForge: a run (failure-triage, "
-                         "defect-drafting), a recording (flaky) or a project (regression, release-summary)."),
+                         "defect-drafting), a recording (flaky) or a project (regression, release-summary, reporting)."),
          "inputSchema": {"type": "object", "properties": {
              "agent": agent,
              "source": {"type": "object", "properties": {

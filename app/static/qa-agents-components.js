@@ -1,4 +1,4 @@
-/* QA Agents tab: nine QA agents that work on pasted text or on data already in
+/* QA Agents tab: ten QA agents that work on pasted text or on data already in
    this instance (runs, recordings, projects). The rules engine always answers;
    the optional AI layer only adds insights when the server has a key.
 
@@ -44,12 +44,16 @@ const QA_AGENT_INFO = {
     blurb: "Gives a GO, CONDITIONAL GO, NO-GO or INSUFFICIENT EVIDENCE decision for a project window from latest run results, flaky tests, defects and risks, with a Markdown report.",
     existing: "Per-run PDF, HTML and JSON reports only (report_routes.py, pdf_reports.py). No release decision.",
   },
+  reporting: {
+    blurb: "Combines execution results, defect status and testing progress into one concise QA report: pass rate and failures, open defects by severity, flaky tests, suite coverage, open risks — with a Markdown body for stakeholders.",
+    existing: "Runs, Artifacts, Compare and the release decision existed separately; nothing folded them into a single QA report.",
+  },
 };
 
 const QA_SOURCE_LABELS = {
   run: { label: "Run ID", hint: "A run from the Runs tab. Used by Failure Triage and Defect Drafting." },
   recording: { label: "Recording ID", hint: "A recording from the Test Library. Its recent runs feed Flaky Test Analysis." },
-  project: { label: "Project ID", hint: "The active project. Its latest runs feed Regression Selection and Release Summary." },
+  project: { label: "Project ID", hint: "The active project. Its latest runs feed Regression Selection, Release Summary and Test Execution Reporting." },
 };
 
 const QA_LABELS = {
@@ -58,7 +62,7 @@ const QA_LABELS = {
   errors: "Error messages (one per line)", log: "Log excerpt", context: "Context (JSON)",
   runs: "Runs (JSON list)", name: "Name", changed_files: "Changed files (one per line)",
   diff: "Diff (optional)", tests: "Test catalogue (JSON list)", max_tests: "Maximum tests",
-  release: "Release name", window: "Window label", known_defects: "Known defects (JSON list)",
+  release: "Release / report title", window: "Window label", total_tests: "Total tests in the suite (optional — from the project when run on stored data)", known_defects: "Known defects (JSON list)",
   open_risks: "Open risks (one per line)", critical_names: "Critical test names (one per line)",
   steps: "Steps (one per line)", actual: "Actual result", expected: "Expected result",
   environment: "Environment (JSON)", severity: "Severity", reporter: "Reporter",
@@ -81,7 +85,7 @@ function qaFieldText(value, kind) {
 function qaVerdictTone(verdict) {
   const v = String(verdict || "").toLowerCase();
   if (/no-go|fix before|gap|flaky|incomplete|needs|blocked|stop/.test(v)) return "bg-red-950/40 border-red-800/40 text-red-200";
-  if (/conditional|mixed|review|insufficient|nothing/.test(v)) return "bg-amber-950/40 border-amber-800/60 text-amber-200";
+  if (/conditional|mixed|review|insufficient|nothing|at risk|no data|unknown/.test(v)) return "bg-amber-950/40 border-amber-800/60 text-amber-200";
   return "bg-emerald-900/60 border-emerald-700/60 text-emerald-200";
 }
 
@@ -207,7 +211,18 @@ function QAArtifacts({ data }) {
       e(QACodeBlock, { title: "Jira CSV row", text: JSON.stringify(d.jira_csv_row || {}, null, 2), filename: "defect-jira.json", mime: "application/json" })));
   }
   if (typeof a.markdown === "string" && a.markdown) {
-    blocks.push(e(QACodeBlock, { key: "md", title: "Release report (Markdown)", text: a.markdown, filename: "release-summary.md", mime: "text/markdown" }));
+    const reporting = data.agent === "reporting";
+    blocks.push(e(QACodeBlock, { key: "md",
+      title: reporting ? "QA execution report (Markdown)" : "Release report (Markdown)",
+      text: a.markdown, filename: reporting ? "qa-execution-report.md" : "release-summary.md", mime: "text/markdown" }));
+  }
+  if (a.metrics && typeof a.metrics === "object") {
+    const p = a.progress || {};
+    const rows = Object.entries(a.metrics).map(([k, v]) => [k, (v && typeof v === "object") ? JSON.stringify(v) : v]);
+    if (p.total_tests) rows.push(["progress", `${p.executed}/${p.total_tests} executed (${Math.round((p.coverage || 0) * 100)}%), ${p.remaining} not run`]);
+    blocks.push(e("div", { key: "metrics", className: "space-y-1" },
+      e("span", { className: "text-xs font-bold text-slate-300" }, "Key numbers"),
+      e(QATable, { headers: ["Metric", "Value"], rows })));
   }
   blocks.push(e("details", { key: "json", className: "text-xs" },
     e("summary", { className: "cursor-pointer text-slate-400" }, "Full result as JSON"),
@@ -354,12 +369,12 @@ function QAAgentsTab({ project, setTab }) {
   const aiStatus = catalogue.ai || {};
 
   return e("section", { className: "space-y-4 p-2", "aria-labelledby": "qa-agents-title" },
-    e(GuideSection, { id: "qa-intro", label: "QA Agents hub · nine specialists",
+    e(GuideSection, { id: "qa-intro", label: "QA Agents hub · ten specialists",
       action: "Pick an agent on the left; the right shows what it needs and where to run it." },
     e("header", { className: "space-y-2" },
       e("h2", { id: "qa-agents-title", className: "text-2xl font-bold text-slate-100" }, "QA Agents"),
       e("p", { className: "text-sm text-slate-300 max-w-md" },
-        "Nine QA agents for requirements, tests, API contracts, automation code, failures, flakiness, defects, regression scope and release decisions. "
+        "Ten QA agents for requirements, tests, API contracts, automation code, failures, flakiness, defects, regression scope, release decisions and combined QA execution reports. "
         + "They are deterministic by default. An optional AI layer adds insights when the server has an API key; it never changes the rule findings."),
       e("div", { className: "flex flex-wrap gap-2 text-[11px]" },
         e("span", { className: `px-2 py-1 rounded border ${aiStatus.available ? "bg-emerald-900/60 border-emerald-700/60 text-emerald-200" : "bg-slate-800 border-slate-700 text-slate-300"}` },

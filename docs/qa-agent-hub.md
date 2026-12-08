@@ -1,6 +1,6 @@
 # QA agent hub
 
-The **QA Agents** tab runs nine QA agents over text you paste in, or over data
+The **QA Agents** tab runs ten QA agents over text you paste in, or over data
 TestForge already holds (runs, recordings, projects). Each agent is a
 deterministic rules engine. An optional AI layer can add short insights when the
 server has an Anthropic API key or a local Ollama model. The AI never changes, adds
@@ -11,7 +11,7 @@ Code: `app/qa_agents/` (one module per agent, plus `common.py`, `ai.py`,
 `sources.py`, `registry.py`, `routes.py`, `mcp_server.py`). Dashboard: `app/static/qa-agents-components.js`.
 Tests: `QAAgentHubTests` (`UT-AGT-01` to `UT-AGT-22`, see `tests/SCENARIOS.md`).
 
-## The nine agents
+## The ten agents
 
 | Agent (tab name) | Input | Stored data | What it returns |
 | --- | --- | --- | --- |
@@ -24,6 +24,7 @@ Tests: `QAAgentHubTests` (`UT-AGT-01` to `UT-AGT-22`, see `tests/SCENARIOS.md`).
 | Defect Drafting | `title`, `steps`, `expected`, `actual`, `error`, `logs`, `environment`, `severity` | a run | A defect draft as Markdown, Jira wiki markup and a Jira CSV row, with redacted log excerpt. |
 | Regression Selection | `changed_files`, `diff`, `tests`, `max_tests` | a project | Selected tests with priority and the reason each matched, plus a batch payload for `POST /api/runs/batch`. |
 | Release Summary | `release`, `window`, `runs`, `known_defects`, `open_risks` | a project | GO, CONDITIONAL GO, NO-GO or INSUFFICIENT EVIDENCE, with the reasons and a Markdown report. |
+| Test Execution Reporting | `release`, `window`, `runs`, `total_tests`, `known_defects`, `open_risks` | a project | QA execution report combining execution results, defect status and testing progress; On Track / At Risk / Blocked / No Data. Markdown report. |
 
 Text-only agents reject a stored source with 400. Values in `input` override the
 values built from stored data.
@@ -48,6 +49,11 @@ values built from stored data.
 - **Regression:** IDF-weighted token overlap between the changed files and each
   test's name, tags, URL and step labels. Tests tagged `smoke`, `critical`, `p1` or
   `always` always run.
+- **Reporting:** latest run per recording, as for Release. Testing progress is
+  `total_tests` from the project library (or the pasted field) with the count of
+  recordings that have a latest run; open defects are grouped by severity. NO-GO
+  equivalents become `blocked`; the report verdict is `on track`, `at risk`,
+  `blocked` or `no data`.
 
 ## Endpoints
 
@@ -80,7 +86,7 @@ root or `PYTHONPATH` to it):
 
 | Tool | Input | Effect |
 | --- | --- | --- |
-| `qa_list_agents` | none | The nine agents, their inputs and the AI provider status. |
+| `qa_list_agents` | none | The ten agents, their inputs and the AI provider status. |
 | `qa_get_sample` | `agent` | The agent's example input. |
 | `qa_run_agent` | `agent`, `input`, `mode` | Runs an agent on input you supply. |
 | `qa_run_from_source` | `agent`, `source`, `input?`, `mode` | Runs an agent on a stored run, recording or project. |
@@ -90,7 +96,7 @@ root or `PYTHONPATH` to it):
 | `step_search` | `query`, `project_id?`, `limit?` | Deterministic ranked search over the step vocabulary built from stored recordings. |
 | `impact_analysis` | `changed_files`, `routes`, `labels`, `diff?`, `project_id?`, `max_tests?` | Which stored recordings a change reaches, with the reason for every selection and a batch payload. |
 
-All nine tools are marked read-only. They never start a browser or change stored
+All ten tools are marked read-only. They never start a browser or change stored
 data, and the five market/library tools answer from this instance's audited data
 and stored library, so an AI client does not have to paste a catalogue into the
 prompt. `mode: "rules"` keeps everything on the machine. `mode: "auto"` sends the
@@ -179,7 +185,7 @@ comparison. The existing AI helpers (`ai_onboarding.py`, `variables_ai.py`) are
 used for import and variable tasks, not for QA analysis.
 
 Overall: on AI-driven capability the hub is better than, or the only option for,
-all nine agents. The existing AI features (`ai_onboarding.py`, `variables_ai.py`)
+all ten agents. The existing AI features (`ai_onboarding.py`, `variables_ai.py`)
 serve import and variable tasks, not QA analysis. On modernization and scalability
 the hub is better or equal in each row, but the existing functions stay better at
 three things, which is why they are kept: enforcement (the flaky publication gate

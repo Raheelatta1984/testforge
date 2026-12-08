@@ -508,10 +508,10 @@ class NoDowngradeTests(unittest.TestCase):
             response = client.get(url)
             self.assertIn(response.status_code, (200, 204), f"{url} -> {response.status_code}")
 
-    def test_the_nine_agents_and_the_old_mcp_tools_are_unchanged(self):
+    def test_the_ten_agents_and_the_old_mcp_tools_are_unchanged(self):
         from app.qa_agents import mcp_server, registry
 
-        self.assertEqual(len(registry.AGENTS), 9)
+        self.assertEqual(len(registry.AGENTS), 10)
         names = {tool["name"] for tool in mcp_server._tools(list(registry.BY_ID))}
         for name in ("qa_list_agents", "qa_get_sample", "qa_run_agent", "qa_run_from_source"):
             self.assertIn(name, names)
