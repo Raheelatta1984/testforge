@@ -98,6 +98,7 @@
 <script src="/variable-review.js"></script>
 <script src="/settings-components.js"></script>
 <script src="/import-components.js"></script>
+<script src="/migration-components.js"></script>
 <script src="/scenario-components.js"></script>
 <script src="/demo-components.js"></script>
 <script src="/future-components.js"></script>
@@ -372,13 +373,13 @@ function App({ access }) {
   };
   // The public demo shows only the quick flow: record, run, quick input.
   const tabs = access && access.demo
-    ? [["record", "⏺", "Quick Record"], ["runs", "▶", "Quick Run"], ["variables", "🔤", "Quick Input"]]
+    ? [["record", "⏺", "Quick Record"], ["runs", "▶", "Quick Run"], ["variables", "🔤", "Quick Input"], ["migration", "📦", "Project Migration"]]
     : [
       ["demo", "🧪", "Demo"], ["projects", "📁", "Projects"],
       ["variables", "🔤", "Variables"], ["record", "⏺", "AI Recording"],
       ["desktop-record", "🖥️", "Windows Desktop"],
       ["devices", "║", "devices"],
-      ["plan", "🧭", "Test Plan"], ["library", "📚", "Test Library"],
+      ["plan", "🧭", "Test Plan"], ["library", "📚", "Test Library"], ["migration", "📦", "Project Migration"],
       ["runs", "▶", "Runs"], ["comparison", "⚖️", "Compare"],
       ["artifacts", "🎥", "Artifacts"], ["logs", "📜", "Logs"],
       ["github", "🐙", "GitHub"], ["azure", "☁️", "Azure"],
@@ -406,6 +407,7 @@ function App({ access }) {
       activeProject && e('span', { className: "text-[10px] bg-indigo-900 px-2 py-1 rounded" }, activeProject.name)
     ),
     e('div', { className: "content-area" },
+      tab === "migration" && e(ProjectMigration, {project: activeProject, demo: !!(access && access.demo)}),
       tab === "demo" && e(DemoTab, { project: activeProject, setActiveProject, setTab, liveWindow,
         onRun: (id) => { setActiveRunId(id); setTab("runs"); } }),
       tab === "projects" && e(Projects, { setActiveProject, activeProject }),
