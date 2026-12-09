@@ -2,13 +2,13 @@
 #
 # Kept deliberately short: this runs on a 512MB instance and every extra package
 # is image size, install time and import cost at boot.
-fastapi==0.165.0
+fastapi==0.165.2
 uvicorn==0.55.0
-sqlalchemy==2.1.9
+sqlalchemy==2.1.10
 # Only imported by SQLAlchemy when DATABASE_URL is a postgres URL, but the hosted
 # deployment uses Neon, so it has to be present.
 psycopg2-binary==2.9.13
-playwright==1.65.2
+playwright==1.65.3
 python-multipart==0.0.34
 # uvicorn's websocket implementation; the recorder and run streams need it.
 websockets==17.4
@@ -28,8 +28,8 @@ xlrd==2.0.2
 PyYAML==6.0.4
 pypdf==7.2.0
 # Authenticated encryption and local PDF generation; no hosted services.
-cryptography==50.0.2
-reportlab==5.1.2
+cryptography==51.0.1
+reportlab==5.1.3
 # Shared read-through cache (app/cache.py). Pure-python client; only used when
 # TF_MEMCACHED_SERVERS is set, otherwise the in-memory fallback serves.
 pymemcache==4.0.0
