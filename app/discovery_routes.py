@@ -26,7 +26,7 @@ import io
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 
 from app import discovery
 from app.db import DiscoveryQuestion, DiscoveryTranscript, SessionLocal
@@ -84,8 +84,8 @@ def seed_catalogue(db) -> int:
 
 
 def _ensure_seeded(db) -> None:
-    if db.query(DiscoveryQuestion).count() == 0:
-        seed_catalogue(db)
+    # Also add newly introduced catalogue items to existing installations.
+    seed_catalogue(db)
 
 
 def _next_transcript_code(db) -> str:
@@ -426,9 +426,33 @@ def _markdown(rows: list) -> str:
 
 
 @router.get("/api/discovery/export")
-def export_discovery(format: str = "md"):
+def export_discovery(format: str = "md", level: str = "all"):
     with SessionLocal() as db:
         rows = _export_rows(db)
+    if level not in ("all", "simple", "detailed"):
+        raise HTTPException(400, "level must be all, simple, or detailed.")
+    rows = [r for r in rows if (level == "all" or
+             (str(r["code"]).startswith("SIMPLE-") == (level == "simple")))]
+    if format == "pdf":
+        from reportlab.lib.pagesizes import letter
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib.units import inch
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=letter, rightMargin=0.65*inch, leftMargin=0.65*inch)
+        styles = getSampleStyleSheet()
+        story = [Paragraph(f"{level.title()} questions — Dev Lead Q&amp;A", styles["Title"]), Spacer(1, 12)]
+        for row in rows:
+            story.append(Paragraph(f"{row['code']} — {row['question']}", styles["Heading2"]))
+            story.append(Paragraph(f"Priority: {row['priority']} · Status: {row['status']}", styles["Normal"]))
+            for label, field in (("Why ask", "why_ask"), ("Expected answer", "expected_answer"), ("Answer", "refined_answer"), ("Detailed context", "testforge_today")):
+                if row.get(field):
+                    from xml.sax.saxutils import escape
+                    story.append(Paragraph(f"<b>{label}:</b> {escape(str(row[field]))}", styles["BodyText"]))
+            story.append(Spacer(1, 10))
+        doc.build(story)
+        return Response(buffer.getvalue(), media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="dev-lead-{level}-questions.pdf"'})
     if format == "csv":
         buffer = io.StringIO()
         writer = csv.writer(buffer)

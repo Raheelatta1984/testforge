@@ -315,6 +315,19 @@ _CATALOGUE = [
      "success criteria measure baseline metrics hours saved flaky rate goals"),
 ]
 
+# Plain-language questions shown first for non-technical stakeholders.
+_SIMPLE_QUESTIONS = [
+    ("SIMPLE-01", "Expectations", "must", "What would you most like the new solution to help you do?", "Keeps the conversation focused on the team's needs.", "A short list of desired outcomes, in the team's own words.", "Not applicable — stakeholder expectation.", "Not applicable — stakeholder expectation.", "wish want help outcome needs"),
+    ("SIMPLE-02", "Expectations", "must", "Can we expect this feature in the new solution?", "Confirms whether an important capability is expected.", "A clear yes, no, or later, with any important conditions.", "Not applicable — stakeholder expectation.", "Not applicable — stakeholder expectation.", "feature capability include solution"),
+    ("SIMPLE-03", "Expectations", "must", "Which tasks should the solution make easier for your team?", "Identifies practical improvements without technical detail.", "The main tasks and the people who do them.", "Not applicable — stakeholder expectation.", "Not applicable — stakeholder expectation.", "task easier team workflow"),
+    ("SIMPLE-04", "Expectations", "should", "What should happen when something does not work as expected?", "Surfaces what users need when things go wrong.", "A plain description of what users should see or do next.", "Not applicable — stakeholder expectation.", "Not applicable — stakeholder expectation.", "error failure unexpected"),
+    ("SIMPLE-05", "Expectations", "should", "Who will use the solution, and what should each person be able to do?", "Helps agree who the solution is for.", "The key user groups and their main needs.", "Not applicable — stakeholder expectation.", "Not applicable — stakeholder expectation.", "users people roles access"),
+    ("SIMPLE-06", "Expectations", "should", "What would make you feel the new solution is successful?", "Makes success understandable and reviewable.", "A few observable signs that the solution is useful.", "Not applicable — stakeholder expectation.", "Not applicable — stakeholder expectation.", "success measure useful"),
+    ("SIMPLE-07", "Expectations", "nice", "Is there anything in the current way of working you want to keep or improve?", "Preserves useful practices while inviting improvements.", "A list of practices to keep, change, or stop.", "Not applicable — stakeholder expectation.", "Not applicable — stakeholder expectation.", "current keep improve change"),
+    ("SIMPLE-08", "Expectations", "nice", "What is the most important thing for us to deliver first?", "Helps agree the first priority.", "A clear first priority and any later items.", "Not applicable — stakeholder expectation.", "Not applicable — stakeholder expectation.", "first priority deliver"),
+]
+_CATALOGUE.extend(_SIMPLE_QUESTIONS)
+
 CATALOGUE = [
     {
         "code": code, "category": category, "priority": priority,
