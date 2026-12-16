@@ -35,7 +35,7 @@ function DiscoveryField({ label, value, onChange, rows }) {
       onChange: (ev) => onChange(ev.target.value) }));
 }
 
-function DiscoveryQuestionCard({ q, onSaved, onDeleted }) {
+function DiscoveryQuestionCard({ q, onSaved, onDeleted, simple }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState({
     why_ask: q.why_ask || "", expected_answer: q.expected_answer || "",
@@ -93,14 +93,14 @@ function DiscoveryQuestionCard({ q, onSaved, onDeleted }) {
     (q.status === "answered" && q.refined_answer && !open) && e("p", { className: "text-xs text-slate-300 bg-slate-950/70 border border-slate-800 rounded-lg p-3" },
       e("span", { className: "font-bold text-emerald-300" }, "Refined answer: "), q.refined_answer),
     open && e("div", { className: "space-y-3 pt-1" },
-      e(DiscoveryField, { label: "WHY ASK THIS — THE TRAP A VAGUE ANSWER HIDES", value: draft.why_ask, onChange: set("why_ask"), rows: 2 }),
-      e(DiscoveryField, { label: "EXPECTED ANSWER — WHAT A COMPLETE ANSWER CONTAINS", value: draft.expected_answer, onChange: set("expected_answer"), rows: 3 }),
-      e("div", { className: "grid md:grid-cols-2 gap-3" },
+      e(DiscoveryField, { label: simple ? "WHY ASK THIS" : "WHY ASK THIS — THE TRAP A VAGUE ANSWER HIDES", value: draft.why_ask, onChange: set("why_ask"), rows: 2 }),
+      e(DiscoveryField, { label: simple ? "WHAT TO LISTEN FOR IN THE ANSWER" : "EXPECTED ANSWER — WHAT A COMPLETE ANSWER CONTAINS", value: draft.expected_answer, onChange: set("expected_answer"), rows: 3 }),
+      !simple && e("div", { className: "grid md:grid-cols-2 gap-3" },
         e(DiscoveryField, { label: "TESTCOMPLETE TODAY (BASELINE)", value: draft.current_behavior, onChange: set("current_behavior"), rows: 3 }),
         e(DiscoveryField, { label: "TESTFORGE TODAY (EVIDENCE)", value: draft.testforge_today, onChange: set("testforge_today"), rows: 3 })),
-      e(DiscoveryField, { label: "DEV LEAD ANSWER — AS RECEIVED / PASTED FROM TRANSCRIPT", value: draft.devlead_answer, onChange: set("devlead_answer"), rows: 3 }),
+      e(DiscoveryField, { label: simple ? "LEAD'S ANSWER / NOTES FROM THE DISCUSSION" : "DEV LEAD ANSWER — AS RECEIVED / PASTED FROM TRANSCRIPT", value: draft.devlead_answer, onChange: set("devlead_answer"), rows: 3 }),
       e(DiscoveryField, { label: "REFINED ANSWER — CLEANED, READY TO SHARE", value: draft.refined_answer, onChange: set("refined_answer"), rows: 3 }),
-      e("label", { className: "block space-y-1" },
+      !simple && e("label", { className: "block space-y-1" },
         e("span", { className: DISC_LABEL }, "TAGS / KEYWORDS (HELP TRANSCRIPT MATCHING)"),
         e("input", { className: DISC_INPUT, value: draft.tags, onChange: (ev) => set("tags")(ev.target.value) })),
       history.length > 0 && e("div", { className: "space-y-1" },
@@ -224,7 +224,8 @@ function DiscoveryTab() {
         e("div", { className: "space-y-1" },
           e("h2", { className: "font-bold text-lg text-indigo-300" }, "Dev Lead Q&A ❓"),
           e("p", { className: "text-[11px] text-slate-400 max-w-2xl" },
-            "The questions to ask the development lead before building our own QA solution (browser + desktop smoke, regression and functional testing) — each with why to ask, the expected answer, how TestComplete behaves today, and what TestForge already does. Paste the meeting transcript below and every answer is matched, refined and saved here, so anyone later can see what was asked and what we were told.")),
+            "Use the simple questions as a QA automation engineer speaking with the development lead: ask what the new solution should let testers do, then record the lead's answer. Switch to detailed questions when you need the technical follow-up. Exports include the selected question set.")),
+      questionMode === "simple" && e("p", { className: "text-[11px] text-emerald-200 bg-emerald-950/40 border border-emerald-900 rounded-lg p-3" }, "These are conversation prompts, not an interview of you. Ask the lead the question as written; the guidance shows what to clarify, and the answer field is for notes from that discussion."),
         stats && e("span", { className: "fast-badge whitespace-nowrap" },
           `${stats.answered} / ${stats.total} ANSWERED`)),
       stats && e("div", { className: "flex flex-wrap gap-1.5 pt-1" },
@@ -297,7 +298,7 @@ function DiscoveryTab() {
       "No questions match. Clear the filters, or add one above."),
     e("div", { className: "space-y-3" },
       visible.map((q) => e(DiscoveryQuestionCard, {
-        key: q.id, q,
+        key: q.id, q, simple: questionMode === "simple",
         onSaved: (saved) => setQuestions((list) => list.map((x) => x.id === saved.id ? saved : x)),
         onDeleted: (id) => setQuestions((list) => list.filter((x) => x.id !== id)),
       }))));

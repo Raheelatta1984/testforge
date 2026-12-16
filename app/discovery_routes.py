@@ -63,11 +63,23 @@ def question_dict(row: DiscoveryQuestion) -> dict:
 
 def seed_catalogue(db) -> int:
     """Insert catalogue questions that are not stored yet. Idempotent."""
-    existing = {row.code for row in db.query(DiscoveryQuestion.code).all()}
+    existing = {row.code: row for row in db.query(DiscoveryQuestion).all()}
     added = 0
     for item in discovery.CATALOGUE:
         code = item["code"]
         if code in existing:
+            # Refresh curated simple-question wording on existing installations,
+            # while leaving all answers, status, and history untouched.
+            if code.startswith("SIMPLE-"):
+                row = existing[code]
+                row.category = item["category"]
+                row.question = item["question"]
+                row.why_ask = item["why_ask"]
+                row.expected_answer = item["expected_answer"]
+                row.current_behavior = item["current_behavior"]
+                row.testforge_today = item["testforge_today"]
+                row.priority = item["priority"]
+                row.tags = " ".join(item["keywords"])
             continue
         db.add(DiscoveryQuestion(
             code=code, category=item["category"], question=item["question"],
@@ -78,8 +90,7 @@ def seed_catalogue(db) -> int:
             tags=" ".join(item["keywords"]), source="catalogue", history=[],
         ))
         added += 1
-    if added:
-        db.commit()
+    db.commit()
     return added
 
 
