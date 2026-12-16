@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
+from sqlalchemy.exc import IntegrityError
 
 from app import discovery
 from app.db import DiscoveryQuestion, DiscoveryTranscript, SessionLocal
@@ -90,7 +91,19 @@ def seed_catalogue(db) -> int:
             tags=" ".join(item["keywords"]), source="catalogue", history=[],
         ))
         added += 1
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two first-load requests (for example questions + stats in parallel)
+        # can both observe a missing catalogue row and try to seed it. The
+        # unique code index correctly rejects the loser; recover only when the
+        # competing transaction has populated the complete catalogue.
+        db.rollback()
+        present = {code for (code,) in db.query(DiscoveryQuestion.code).all()}
+        expected = {item["code"] for item in discovery.CATALOGUE}
+        if not expected.issubset(present):
+            raise
+        return 0
     return added
 
 
