@@ -2807,6 +2807,11 @@ app.include_router(accessibility_router)
 # Devices: the emulation catalogue and deterministic per-device runs.
 from app.devices_routes import router as devices_router
 app.include_router(devices_router)
+# Dev Lead Q&A: the QE discovery catalogue for planning the in-house QA
+# solution, with expected answers, TestComplete/TestForge baselines and
+# transcript-matched answers persisted in the database.
+from app.discovery_routes import router as discovery_router
+app.include_router(discovery_router)
 
 static_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 app.mount("/", StaticFiles(directory=static_path, html=True), name="static")
