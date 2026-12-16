@@ -130,6 +130,7 @@ function DiscoveryTab() {
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [questionMode, setQuestionMode] = useState("simple");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -188,9 +189,16 @@ function DiscoveryTab() {
 
   async function exportAs(format) {
     try {
-      const text = await API.get(`/api/discovery/export?format=${format}`);
-      discoveryDownload(format === "csv" ? "dev-lead-qa.csv" : "dev-lead-qa.md", text,
-        format === "csv" ? "text/csv" : "text/markdown");
+      const level = questionMode === "simple" ? "simple" : "detailed";
+      const endpoint = `/api/discovery/export?format=${format}&level=${level}`;
+      if (format === "pdf") {
+        const response = await fetch(endpoint);
+        if (!response.ok) throw new Error("PDF export failed (" + response.status + ")");
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob); const a = document.createElement("a");
+        a.href = url; a.download = `dev-lead-${level}-questions.pdf`; a.click(); URL.revokeObjectURL(url);
+      } else { const text = await API.get(endpoint); discoveryDownload(`dev-lead-${level}-questions.${format}`, text,
+        format === "csv" ? "text/csv" : "text/markdown"); }
     } catch (err) {
       setError("Export failed: " + err.message);
     }
@@ -198,6 +206,8 @@ function DiscoveryTab() {
 
   const categories = stats && stats.categories ? stats.categories : [];
   const visible = questions.filter((q) => {
+    if (questionMode === "simple" && !String(q.code || "").startsWith("SIMPLE-")) return false;
+    if (questionMode === "detailed" && String(q.code || "").startsWith("SIMPLE-")) return false;
     if (category && q.category !== category) return false;
     if (statusFilter && q.status !== statusFilter) return false;
     if (search) {
@@ -264,6 +274,8 @@ function DiscoveryTab() {
         e("button", { type: "button", disabled: busy || !newQuestion.trim(), onClick: addQuestion,
           className: "text-[11px] font-bold px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50" }, "ADD QUESTION"))),
     e("div", { className: "flex flex-wrap gap-2 items-center" },
+      e("button", { type: "button", onClick: () => setQuestionMode("simple"), className: "text-[10px] font-bold px-3 py-2 rounded-lg border " + (questionMode === "simple" ? "bg-emerald-700 border-emerald-500" : "bg-slate-800 border-slate-700") }, "SIMPLE QUESTIONS"),
+      e("button", { type: "button", onClick: () => setQuestionMode("detailed"), className: "text-[10px] font-bold px-3 py-2 rounded-lg border " + (questionMode === "detailed" ? "bg-indigo-700 border-indigo-500" : "bg-slate-800 border-slate-700") }, "ALL DETAILED QUESTIONS"),
       e("input", { className: "flex-1 min-w-[180px] bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs",
         placeholder: "Search questions, codes, tags…", value: search,
         onChange: (ev) => setSearch(ev.target.value), "aria-label": "Search questions" }),
@@ -277,7 +289,8 @@ function DiscoveryTab() {
         DISCOVERY_STATUSES.map((s) => e("option", { key: s, value: s }, s))),
       e("button", { type: "button", onClick: load, className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "REFRESH"),
       e("button", { type: "button", onClick: () => exportAs("md"), className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "EXPORT .MD"),
-      e("button", { type: "button", onClick: () => exportAs("csv"), className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "EXPORT .CSV")),
+      e("button", { type: "button", onClick: () => exportAs("csv"), className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "EXPORT .CSV"),
+      e("button", { type: "button", onClick: () => exportAs("pdf"), className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "EXPORT PDF")),
     loading && e("p", { className: "text-sm text-slate-400" }, "Loading the catalogue…"),
     error && e("p", { role: "alert", className: "text-xs text-red-300 bg-red-950/40 border border-red-800/50 rounded-xl p-3" }, error),
     !loading && visible.length === 0 && e("p", { className: "text-sm text-slate-400" },
