@@ -131,6 +131,7 @@ function DiscoveryTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [questionMode, setQuestionMode] = useState("simple");
+  const [includeExportGuidance, setIncludeExportGuidance] = useState(true);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -190,13 +191,13 @@ function DiscoveryTab() {
   async function exportAs(format) {
     try {
       const level = questionMode === "simple" ? "simple" : "detailed";
-      const endpoint = `/api/discovery/export?format=${format}&level=${level}`;
-      if (format === "pdf") {
+      const endpoint = `/api/discovery/export?format=${format}&level=${level}&include_details=${includeExportGuidance}`;
+      if (format === "pdf" || format === "docx") {
         const response = await fetch(endpoint);
-        if (!response.ok) throw new Error("PDF export failed (" + response.status + ")");
+        if (!response.ok) throw new Error(format.toUpperCase() + " export failed (" + response.status + ")");
         const blob = await response.blob();
         const url = URL.createObjectURL(blob); const a = document.createElement("a");
-        a.href = url; a.download = `dev-lead-${level}-questions.pdf`; a.click(); URL.revokeObjectURL(url);
+        a.href = url; a.download = `dev-lead-${level}-questions.${format}`; a.click(); URL.revokeObjectURL(url);
       } else { const text = await API.get(endpoint); discoveryDownload(`dev-lead-${level}-questions.${format}`, text,
         format === "csv" ? "text/csv" : "text/markdown"); }
     } catch (err) {
@@ -291,7 +292,11 @@ function DiscoveryTab() {
       e("button", { type: "button", onClick: load, className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "REFRESH"),
       e("button", { type: "button", onClick: () => exportAs("md"), className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "EXPORT .MD"),
       e("button", { type: "button", onClick: () => exportAs("csv"), className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "EXPORT .CSV"),
-      e("button", { type: "button", onClick: () => exportAs("pdf"), className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "EXPORT PDF")),
+      e("button", { type: "button", onClick: () => exportAs("pdf"), className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "EXPORT PDF"),
+      e("button", { type: "button", onClick: () => exportAs("docx"), className: "text-[10px] font-bold px-3 py-2 rounded-lg bg-slate-800 border border-slate-700" }, "EXPORT WORD"),
+      e("label", { className: "flex items-center gap-2 text-[10px] text-slate-300 px-2" },
+        e("input", { type: "checkbox", checked: includeExportGuidance, onChange: (ev) => setIncludeExportGuidance(ev.target.checked) }),
+        "Include expected answers and detailed context (PDF / MD / Word)")),
     loading && e("p", { className: "text-sm text-slate-400" }, "Loading the catalogue…"),
     error && e("p", { role: "alert", className: "text-xs text-red-300 bg-red-950/40 border border-red-800/50 rounded-xl p-3" }, error),
     !loading && visible.length === 0 && e("p", { className: "text-sm text-slate-400" },

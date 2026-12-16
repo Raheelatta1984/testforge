@@ -416,7 +416,7 @@ def _export_rows(db) -> list:
     return [question_dict(r) for r in rows]
 
 
-def _markdown(rows: list) -> str:
+def _markdown(rows: list, include_details: bool = True) -> str:
     lines = [
         "# Dev Lead Q&A — in-house QA solution discovery",
         "",
@@ -434,11 +434,15 @@ def _markdown(rows: list) -> str:
             f"### {row['code']} — {row['question']}",
             f"- Priority: {row['priority']} · Status: {row['status']} · Source: {row['source']}",
         ]
-        for label, field in (("Why ask", "why_ask"), ("Expected answer", "expected_answer"),
-                             ("TestComplete today", "current_behavior"),
-                             ("TestForge today", "testforge_today"),
-                             ("Dev lead answer (raw)", "devlead_answer"),
-                             ("Refined answer", "refined_answer")):
+        export_fields = [("Why ask", "why_ask"), ("Expected answer", "expected_answer"),
+                         ("TestComplete today", "current_behavior"),
+                         ("TestForge today", "testforge_today"),
+                         ("Dev lead answer (raw)", "devlead_answer"),
+                         ("Refined answer", "refined_answer")]
+        if not include_details:
+            export_fields = [(label, field) for label, field in export_fields
+                             if field not in ("expected_answer", "testforge_today")]
+        for label, field in export_fields:
             if row[field]:
                 lines.append(f"- **{label}:** {row[field]}")
         history = row.get("history") or []
@@ -450,7 +454,7 @@ def _markdown(rows: list) -> str:
 
 
 @router.get("/api/discovery/export")
-def export_discovery(format: str = "md", level: str = "all"):
+def export_discovery(format: str = "md", level: str = "all", include_details: bool = True):
     with SessionLocal() as db:
         rows = _export_rows(db)
     if level not in ("all", "simple", "detailed"):
@@ -469,7 +473,11 @@ def export_discovery(format: str = "md", level: str = "all"):
         for row in rows:
             story.append(Paragraph(f"{row['code']} — {row['question']}", styles["Heading2"]))
             story.append(Paragraph(f"Priority: {row['priority']} · Status: {row['status']}", styles["Normal"]))
-            for label, field in (("Why ask", "why_ask"), ("Expected answer", "expected_answer"), ("Answer", "refined_answer"), ("Detailed context", "testforge_today")):
+            pdf_fields = [("Why ask", "why_ask"), ("Expected answer", "expected_answer"), ("Answer", "refined_answer"), ("Detailed context", "testforge_today")]
+            if not include_details:
+                pdf_fields = [(label, field) for label, field in pdf_fields
+                              if field not in ("expected_answer", "testforge_today")]
+            for label, field in pdf_fields:
                 if row.get(field):
                     from xml.sax.saxutils import escape
                     story.append(Paragraph(f"<b>{label}:</b> {escape(str(row[field]))}", styles["BodyText"]))
@@ -477,6 +485,29 @@ def export_discovery(format: str = "md", level: str = "all"):
         doc.build(story)
         return Response(buffer.getvalue(), media_type="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="dev-lead-{level}-questions.pdf"'})
+    if format == "docx":
+        from docx import Document
+        buffer = io.BytesIO()
+        document = Document()
+        document.add_heading(f"{level.title()} questions — Dev Lead Q&A", 0)
+        word_fields = [("Why ask", "why_ask"), ("Expected answer", "expected_answer"),
+                       ("Detailed context", "testforge_today"),
+                       ("Lead's answer", "refined_answer"),
+                       ("Notes from lead", "devlead_answer")]
+        if not include_details:
+            word_fields = [(label, field) for label, field in word_fields
+                           if field not in ("expected_answer", "testforge_today")]
+        for row in rows:
+            document.add_heading(f"{row['code']} — {row['question']}", level=1)
+            document.add_paragraph(f"Priority: {row['priority']} · Status: {row['status']}")
+            for label, field in word_fields:
+                if row.get(field):
+                    p = document.add_paragraph()
+                    p.add_run(label + ": ").bold = True
+                    p.add_run(str(row[field]))
+        document.save(buffer)
+        return Response(buffer.getvalue(), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers={"Content-Disposition": f'attachment; filename="dev-lead-{level}-questions.docx"'})
     if format == "csv":
         buffer = io.StringIO()
         writer = csv.writer(buffer)
@@ -493,7 +524,7 @@ def export_discovery(format: str = "md", level: str = "all"):
             buffer.getvalue(), media_type="text/csv",
             headers={"Content-Disposition": 'attachment; filename="dev-lead-qa.csv"'})
     if format != "md":
-        raise HTTPException(400, "format must be md or csv.")
+        raise HTTPException(400, "format must be md, csv, pdf, or docx.")
     return PlainTextResponse(
-        _markdown(rows), media_type="text/markdown; charset=utf-8",
+        _markdown(rows, include_details=include_details), media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="dev-lead-qa.md"'})
