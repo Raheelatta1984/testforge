@@ -487,3 +487,21 @@ for the browser checks; Firefox/WebKit are opt-in paths, not verified claims.
 
 Remote release operations use mocks. They do not verify live GitHub upload/delete
 permission, deployment secrets, real D365 authentication, billing, or production.
+
+## Dev Lead Q&A discovery (UT-DISC)
+
+- `UT-DISC-01/02`: the seeded catalogue is unique, covers all seven areas and
+  every entry carries question, why-ask, expected answer, TestComplete
+  baseline and TestForge evidence — including the QE's own examples (VAR-02
+  old/new globals, VAR-03/DATA-01 quotation capture reused in D365, REC-01
+  element vs X/Y recording).
+- `UT-DISC-03…06`: spoken phrasings match their catalogue entries above the
+  threshold, unrelated text matches nothing, segmentation handles `Q:`/`A:`,
+  speaker turns and timestamps, and refinement tidies filler without
+  inventing content.
+- `UT-DISC-07…11`: seeding is idempotent; a transcript import matches,
+  refines and appends to history (never overwrites), creates genuinely new
+  `TR-` questions, keeps raw transcripts, validates manual CRUD, and exports
+  Markdown/CSV carrying the answers.
+- `UT-DISC-12`: the dashboard loads `discovery-components.js` and wires the
+  ❓ Dev Lead Q&A tab.

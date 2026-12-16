@@ -326,6 +326,59 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class DiscoveryQuestion(Base):
+    """One question a QE asks the development lead while planning the in-house
+    test solution, with the expected answer, what the incumbent tool does today
+    (TestComplete), what TestForge already does, and the answer actually
+    received — refined and matched from meeting transcripts.
+
+    Instance-wide on purpose (like ``AppSetting``): the discovery catalogue is
+    about how the company will build its QA solution, not test content of one
+    project, so it is kept in the database and never published to GitHub.
+    ``history`` is the audit trail: every transcript import or manual edit
+    appends an entry instead of overwriting, so "what did we ask and what were
+    we told" can always be answered later.
+    """
+
+    __tablename__ = "discovery_questions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    code: Mapped[str] = mapped_column(String(20), nullable=False, unique=True, index=True)
+    category: Mapped[str] = mapped_column(String(60), default="", index=True)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    why_ask: Mapped[str] = mapped_column(Text, default="")
+    expected_answer: Mapped[str] = mapped_column(Text, default="")
+    current_behavior: Mapped[str] = mapped_column(Text, default="")
+    testforge_today: Mapped[str] = mapped_column(Text, default="")
+    devlead_answer: Mapped[str] = mapped_column(Text, default="")
+    refined_answer: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="not-asked", index=True)
+    priority: Mapped[str] = mapped_column(String(10), default="should")
+    tags: Mapped[str] = mapped_column(String(300), default="")
+    source: Mapped[str] = mapped_column(String(30), default="catalogue")
+    history: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class DiscoveryTranscript(Base):
+    """One pasted meeting transcript and what the matcher did with it.
+
+    The raw text is kept verbatim so a match can always be re-checked against
+    the original words; ``summary`` records which questions were matched,
+    which were created, and which segments matched nothing.
+    """
+
+    __tablename__ = "discovery_transcripts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    raw_text: Mapped[str] = mapped_column(Text, default="")
+    matched_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_count: Mapped[int] = mapped_column(Integer, default=0)
+    unmatched_count: Mapped[int] = mapped_column(Integer, default=0)
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 # Result of the most recent schema check. Exposed by /api/diagnostics so a bad
 # deployment can be diagnosed from the dashboard instead of the server logs.
 SCHEMA_STATUS = {

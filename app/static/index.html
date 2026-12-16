@@ -106,6 +106,7 @@
 <script src="/devdeploy-components.js"></script>
 <script src="/qa-agents-components.js"></script>
 <script src="/market-components.js"></script>
+<script src="/discovery-components.js"></script>
 <script>
 const { useState, useEffect, useRef } = React;
 const e = React.createElement;
@@ -297,6 +298,7 @@ function TabSupportFooter({ tab, setTab }) {
     demo: ["Demo runs use the active project. Open Runs for live progress or Artifacts for evidence.", "runs"],
     projects: ["Project selection drives recording, plans, variables and the shared test library.", "library"],
     variables: ["Secret values stay protected; use the Variables tab to manage reusable inputs.", "library"],
+    discovery: ["Paste the meeting transcript in the Dev Lead Q&A tab and every answer is matched, refined and saved to the database — with its history.", "discovery"],
     record: ["Browser recording is saved to the active project. Stop the session to save and review its steps.", "library"],
     "desktop-record": ["Windows recording uses a configured Windows agent when available; otherwise it clearly runs in the deterministic simulator.", "future"],
     devices: ["Device runs emulate viewport, DPR, user agent and mobile/touch flags in Chromium, plus the deterministic simulator for the zebra scan. No real handset is touched.", "future"],
@@ -388,7 +390,8 @@ function App({ access }) {
       ["qa-agents", "🧰", "QA Agents"],
       ["market", "⚔️", "Market position"],
       ["intel", "🧠", "QA Intel"],
-      ["captcha", "🧩", "Captcha Solver"]
+      ["captcha", "🧩", "Captcha Solver"],
+      ["discovery", "❓", "Dev Lead Q&A"]
     ];
   // A hand-off to a hidden tab (footer link, stale state) snaps back to the
   // first tab of whatever set is on screen instead of rendering it anyway.
@@ -429,6 +432,7 @@ function App({ access }) {
       tab === "market" && e(MarketTab, { setTab }),
       tab === "intel" && e(IntelTab, { setTab }),
       tab === "captcha" && e(CaptchaSolverTab),
+      tab === "discovery" && e(DiscoveryTab),
       tab === "settings" && e(SettingsTab),
       tab === "future" && e(FuturePlanningTab),
       e(TabSupportFooter, { tab, setTab })
@@ -2709,7 +2713,7 @@ function Logs() {
               await loadLocal();
               setNotice(`GitHub logs unavailable (${githubError.message}). Showing the reports stored on this instance.`);
             } catch (localError) {
-              setMode("github"); setRows([]);
+              setMode("github"); setRowRows([]);
               setError(githubError.message);
             }
           }

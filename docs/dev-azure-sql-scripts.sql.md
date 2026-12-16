@@ -182,6 +182,41 @@ CREATE TABLE managed_keys (
     PRIMARY KEY (id)
 );
 GO
+
+CREATE TABLE discovery_questions (
+    id VARCHAR(36) NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    category VARCHAR(60) NULL,
+    question NVARCHAR(max) NOT NULL,
+    why_ask NVARCHAR(max) NULL,
+    expected_answer NVARCHAR(max) NULL,
+    current_behavior NVARCHAR(max) NULL,
+    testforge_today NVARCHAR(max) NULL,
+    devlead_answer NVARCHAR(max) NULL,
+    refined_answer NVARCHAR(max) NULL,
+    status VARCHAR(20) NULL,
+    priority VARCHAR(10) NULL,
+    tags VARCHAR(300) NULL,
+    source VARCHAR(30) NULL,
+    history NVARCHAR(max) NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+);
+GO
+
+CREATE TABLE discovery_transcripts (
+    id VARCHAR(36) NOT NULL,
+    title VARCHAR(200) NULL,
+    raw_text NVARCHAR(max) NULL,
+    matched_count INTEGER NOT NULL,
+    created_count INTEGER NOT NULL,
+    unmatched_count INTEGER NOT NULL,
+    summary NVARCHAR(max) NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+);
+GO
 ```
 
 `managed_keys.material` holds an application-generated encryption key when

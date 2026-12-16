@@ -4298,7 +4298,7 @@ class FrontendBootTests(unittest.TestCase):
     COMPONENT_FILES = ("tf-settings.js", "variable-review.js", "settings-components.js", "import-components.js",
                        "migration-components.js", "scenario-components.js", "demo-components.js", "future-components.js",
                        "desktop-install-components.js", "devdeploy-components.js", "qa-agents-components.js",
-                       "market-components.js")
+                       "market-components.js", "discovery-components.js")
     # Allocations that are never Object.is-stable, so returning one from a
     # getSnapshot guarantees an infinite render loop.
     FRESH_RETURN = re.compile(r"return\s+(?:new\b|[{[])")

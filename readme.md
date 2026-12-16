@@ -50,6 +50,15 @@ a visitor's SAVE can never push to this repository).
 - **Queue hygiene:** Orphaned, stale and duplicate queue entries are reported and can be cleared; a restart no longer leaves runs pending forever.
 - **Publishing:** `library/` is committed to one branch, by `git push` from a checkout or through the GitHub REST API when the deployment has none.
 - **Market position:** a self-auditing comparison against 12 other tools (autonomous-QA MCPs, browser-driver MCPs, open-source runners and commercial platforms) across 42 capabilities. Every TestForge **Yes** is a claim with machine-checkable evidence (`file`, `symbol`, `route` or `test`) that the claim audit re-verifies; the gap list is published, not hidden. `GET /api/market/matrix`, `GET/POST /api/market/audit`, `GET /api/market/report.html`, `GET /api/market/report.md`. Zero-LLM gate: `python -m tools.market_audit` exits non-zero when a claim loses its evidence. See [`docs/market-position.md`](docs/market-position.md).
+- **Dev Lead Q&A (discovery tab):** 38 questions a QE asks the development
+  lead while planning an in-house browser + desktop QA solution to replace
+  TestComplete — each with why to ask, the expected answer, the TestComplete
+  baseline (recording/project/global scopes, old+new globals, quotation
+  capture reused in D365, element-based vs X/Y recording) and what TestForge
+  already does. Paste a meeting transcript and answers are matched to
+  questions, refined and saved in the database with full history; unmatched
+  questions become new entries. Markdown/CSV export for the team.
+  See [`docs/dev-lead-discovery-guide.md`](docs/dev-lead-discovery-guide.md).
 - **QA intelligence:** reuse-first step resolution over the stored library (`GET /api/steps/catalog`, `GET /api/steps/search`, `POST /api/steps/resolve`), change-to-test impact analysis with reasons and a batch payload (`GET /api/impact/map`, `POST /api/impact/analyse`), a deterministic black-box explorer that verifies each finding and seals a receipt (`POST /api/explorer/scan`), and JUnit/JSON CI results (`GET /api/runs/{id}/junit.xml`, `GET /api/runs/batch/{id}/junit.xml`).
 - **Maintenance:** Check `/api/library` for the publish mode, live remote verification and retry status. Failed pushes remain local and are retried; do not reset a branch to fix sync issues.
 
